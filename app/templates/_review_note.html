@@ -1,0 +1,10 @@
+{# One review note, shown under the first line it changes. Needs: note. Its checkbox belongs to #reviewform. #}
+<div class="mnote noprint" id="note-{{ note.id }}">
+  <span class="n">{{ note.n }}</span><b>{{ note.title }}</b> <span class="why">{{ note.why }}</span>
+  <div class="tagline">
+    <span class="imp">{{ IMPACT[note.impact] }}</span>{% if note.effort %}<span>· {{ note.effort }}</span>{% endif %}
+    <span class="sp"></span>
+    <label class="btn small incl"><input type="checkbox" name="note" value="{{ note.id }}" form="reviewform"
+      {{ 'checked' if note.impact != 'polish' }}><span class="on">✓ Included</span><span class="off">Include</span></label>
+  </div>
+</div>

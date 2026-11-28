@@ -202,3 +202,99 @@ def draft_recipe(api_key: str, model: str, title: str, note: str, context: str, 
     d = _call(api_key, model, [{"type": "text", "text": text}], system=DRAFT_SYSTEM)
     d.title = d.title or title
     return d
+
+
+# ---------------------------------------------------------------- Kitchen review and twists
+
+_EDIT_PROPS = {
+    "list": {"type": "string", "enum": ["ingredients", "steps"]},
+    "action": {"type": "string", "enum": ["replace", "insert_after", "remove"]},
+    "index": {"type": "integer", "description": "line number as given (I3 -> 3, S2 -> 2); insert_after 0 = at the start"},
+    "text": {"type": "string", "description": "the full new line (empty for remove)"},
+}
+
+REVIEW_SCHEMA = {
+    "type": "object", "additionalProperties": False,
+    "required": ["verdict", "headline", "biggest_win", "good_points", "tip", "notes"],
+    "properties": {
+        "verdict": {"type": "string", "enum": ["good", "improve"]},
+        "headline": {"type": "string", "description": "one or two honest sentences on the recipe as written"},
+        "biggest_win": {"type": "string", "description": "one sentence naming the most valuable change, or empty"},
+        "good_points": {"type": "array", "items": {"type": "string"}, "description": "2-4 things it already gets right"},
+        "tip": {"type": "string", "description": "one optional serving/technique tip that needs no recipe change, or empty"},
+        "notes": {"type": "array", "items": {
+            "type": "object", "additionalProperties": False,
+            "required": ["title", "why", "impact", "effort", "edits"],
+            "properties": {
+                "title": {"type": "string", "description": "the change, as a short instruction"},
+                "why": {"type": "string", "description": "one or two sentences: what it fixes and why it matters"},
+                "impact": {"type": "string", "enum": ["big", "medium", "polish"]},
+                "effort": {"type": "string", "description": "2-4 words, e.g. '1 min', 'same price', '+10 min'"},
+                "edits": {"type": "array", "items": {
+                    "type": "object", "additionalProperties": False,
+                    "required": list(_EDIT_PROPS), "properties": _EDIT_PROPS}},
+            }}},
+    },
+}
+
+_EDIT_RULES = (
+    "Edits refer to the numbered lines: I3 is ingredient line 3, S2 is step 2. Each edit has list "
+    "('ingredients' or 'steps'), index (that line number), action and text:\n"
+    "- replace: text is the complete new line.\n"
+    "- insert_after: adds text as a new line after that line; index 0 adds it at the start.\n"
+    "- remove: deletes that line (text empty).\n"
+    "Ingredient lines are formatted 'quantity unit name, preparation' with metric units; steps have no numbers. "
+    "Write in the language of the recipe."
+)
+
+REVIEW_SYSTEM = (
+    "You are an experienced recipe editor and test cook. A home cook asks you to review a recipe from their "
+    "personal cookbook. Look for the few low-effort changes that would make the finished dish noticeably "
+    "better: technique (browning, blooming spices, resting), order of steps, seasoning and acid, texture, "
+    "the right cut or ingredient for the method, timing, and missing quantities or unclear steps.\n"
+    "Be honest. If the recipe is already good, say so plainly, set verdict to 'good' and give no notes. Never "
+    "invent problems, never pad the list, and skip changes that would only make it different rather than "
+    "better. Keep the dish's character and the cook's style. At most 5 notes, ranked by impact for effort; "
+    "use impact 'polish' for nice-to-haves. Verdict 'improve' only if at least one note is 'big' or 'medium'.\n"
+    "Each note carries the concrete edits that apply it. Notes must be independent: never let two notes edit "
+    "the same line, so any subset can be applied.\n" + _EDIT_RULES
+)
+
+TWIST_SCHEMA = {
+    "type": "object", "additionalProperties": False, "required": ["twists"],
+    "properties": {"twists": {"type": "array", "items": {
+        "type": "object", "additionalProperties": False,
+        "required": ["title", "angle", "summary", "minutes_delta", "edits"],
+        "properties": {
+            "title": {"type": "string", "description": "name of the twisted dish"},
+            "angle": {"type": "string", "description": "2-4 words, e.g. 'Smoky · pantry', 'Lighter · dairy-free'"},
+            "summary": {"type": "string", "description": "one sentence: what changes and how it tastes"},
+            "minutes_delta": {"type": "integer", "description": "change in total time, minutes (0 if none)"},
+            "edits": {"type": "array", "items": {
+                "type": "object", "additionalProperties": False,
+                "required": list(_EDIT_PROPS) + ["why"],
+                "properties": {**_EDIT_PROPS, "why": {
+                    "type": "string", "description": "short reason or shopping hint for notable edits, else empty"}}}},
+        }}}},
+}
+
+TWIST_SYSTEM = (
+    "You are a creative but practical cook. Suggest twists on a recipe from a home cook's personal cookbook: "
+    "smart ideas that give the dish a new character while staying cookable on a normal day. Each twist changes "
+    "only a few lines, keeps the dish recognisable, and uses ingredients that are easy to get. Make the twists "
+    "clearly different from each other (flavour, technique, season, lighter, texture, another cuisine) unless "
+    "the cook steers you in one direction, then follow that. Do not repeat twists already listed.\n" + _EDIT_RULES
+)
+
+
+def review_recipe(api_key: str, model: str, recipe_text: str) -> dict:
+    text = f"Review this recipe.\n\n{recipe_text}"
+    return _request(api_key, model, REVIEW_SYSTEM, [{"type": "text", "text": text}], REVIEW_SCHEMA, max_tokens=6000)
+
+
+def suggest_twists(api_key: str, model: str, recipe_text: str, existing: list[str], steer: str = "",
+                   n: int = 4) -> list[dict]:
+    text = (f"{recipe_text}\n\nAlready suggested (do not repeat): {', '.join(existing) or 'nothing'}.\n"
+            + (f"The cook's wish: {steer}\n" if steer else "") + f"Suggest {n} twists.")
+    data = _request(api_key, model, TWIST_SYSTEM, [{"type": "text", "text": text}], TWIST_SCHEMA, max_tokens=8000)
+    return data.get("twists", [])[:n]

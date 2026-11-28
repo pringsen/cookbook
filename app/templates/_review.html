@@ -1,0 +1,30 @@
+{# Kitchen review verdict, above the ingredients. Needs: r, review, ai_ready. The notes themselves sit under the lines they change (_review_note.html). #}
+<section class="verdict {{ 'good' if review.verdict == 'good' }} noprint" id="review">
+  <div class="vlabel">✦ Kitchen review</div>
+  <div class="vtext">
+    {{ review.headline }}
+    {% if review.biggest_win %}<em>Biggest win: {{ review.biggest_win }}</em>
+    {% elif not review.notes %}<em>No changes suggested.{% if ai_ready %} Try a twist if you want something new.{% endif %}</em>{% endif %}
+    {% if review.good_points %}<ul class="goodlist">{% for g in review.good_points %}<li>{{ g }}</li>{% endfor %}</ul>{% endif %}
+    {% if review.tip %}<p class="vtip">Tip: {{ review.tip }}</p>{% endif %}
+  </div>
+  <div class="vacts">
+    {% if review.notes %}
+    <form id="reviewform" method="get" action="/recipes/{{ r.id }}/review/preview">
+      <button class="btn primary" data-review-preview>Preview changes →</button>
+    </form>
+    <span class="muted small">Your recipe stays as it is until you save.</span>
+    {% elif ai_ready %}
+    <form method="post" action="/recipes/{{ r.id }}/twists" data-busy="Thinking up twists…">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="btn small ai-btn">✦ Try a twist instead</button>
+    </form>
+    {% endif %}
+    <div class="vlinks">
+      {% if review.notes %}<button type="button" class="linkbtn" data-toggle-notes hidden>Hide notes</button>{% endif %}
+      <form method="post" action="/recipes/{{ r.id }}/review/clear" class="inline">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><button class="linkbtn">Close review</button>
+      </form>
+    </div>
+  </div>
+</section>

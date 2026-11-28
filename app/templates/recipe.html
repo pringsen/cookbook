@@ -6,6 +6,7 @@
     {% if r.image %}<img class="hero" src="/media/{{ r.image }}" alt="">{% endif %}
     <div class="headtext">
       {% if r.cookbooks %}<p class="kicker"><a class="muted" href="/cookbooks/{{ r.cookbooks[0].id }}">{{ r.cookbooks[0].name }}</a></p>{% endif %}
+      {% if r.variation_of %}<p class="kicker variation-of">A variation of <a href="/recipes/{{ r.variation_of.id }}">{{ r.variation_of.title }}</a></p>{% endif %}
       <h1>{{ r.title }}</h1>
       {% if r.description %}<p class="lead">{{ r.description }}</p>{% endif %}
       <ul class="meta" data-live-swap="meta">
@@ -24,9 +25,17 @@
         <form method="post" action="/recipes/{{ r.id }}/favorite" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}">
           <button class="btn">{{ '♥ Favorite' if r.favorite else '♡ Favorite' }}</button></form>
         <button class="btn" type="button" data-print>Print</button>
+        {% if ai_ready %}
+        <form method="post" action="/recipes/{{ r.id }}/review" class="inline" data-busy="The AI is reviewing the recipe…">
+          <input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn ai-btn">✦ {{ 'Review again' if review else 'Review' }}</button></form>
+        <form method="post" action="/recipes/{{ r.id }}/twists" class="inline" data-busy="Thinking up twists…">
+          <input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn ai-btn">✦ Add a twist</button></form>
+        {% endif %}
       </div>
     </div>
   </div>
+
+  {% if review %}{% include "_review.html" %}{% endif %}
 
   {% if res %}
   <section class="breadsec">
@@ -68,7 +77,8 @@
         <ul class="inglist">
           {% for line in lines %}
             {% if is_header(line) %}<li class="inghead">{{ header_text(line) }}</li>
-            {% else %}<li><label><input type="checkbox" name="item" value="{{ loop.index0 }}" checked class="noprint"> <span>{{ line }}</span></label></li>{% endif %}
+            {% else %}<li><label><input type="checkbox" name="item" value="{{ loop.index0 }}" checked class="noprint"> <span>{% set mk = marks.get(('i', loop.index0)) %}{% if mk %}{% for k, t in mk %}{% if k %}<span class="{{ k }}">{{ t }}</span>{% else %}{{ t }}{% endif %}{% endfor %}{% else %}{{ line }}{% endif %}</span></label></li>{% endif %}
+            {% for note in notes_at.get(('i', loop.index0), []) %}<li class="notehost">{% include "_review_note.html" %}</li>{% endfor %}
           {% else %}<li class="muted">No ingredients listed.</li>
           {% endfor %}
         </ul>
@@ -80,13 +90,15 @@
   {% endif %}
     <section class="steps">
       <h2>Method</h2>
-      <ol>{% for s in r.steps %}{% if is_header(s) %}<li class="stephead">{{ header_text(s) }}</li>{% else %}<li>{{ s }}</li>{% endif %}{% else %}<li class="muted">No steps yet.</li>{% endfor %}</ol>
+      <ol>{% for s in r.steps %}{% if is_header(s) %}<li class="stephead">{{ header_text(s) }}</li>{% else %}<li>{% set mk = marks.get(('s', loop.index0)) %}{% if mk %}{% for k, t in mk %}{% if k %}<span class="{{ k }}">{{ t }}</span>{% else %}{{ t }}{% endif %}{% endfor %}{% else %}{{ s }}{% endif %}</li>{% endif %}
+        {% for note in notes_at.get(('s', loop.index0), []) %}<li class="notehost">{% include "_review_note.html" %}</li>{% endfor %}{% else %}<li class="muted">No steps yet.</li>{% endfor %}</ol>
       {% if r.notes %}<h3>Notes</h3><p class="notes">{{ r.notes }}</p>{% endif %}
       {% if r.source_url %}<p class="muted small source">Source: <a href="{{ r.source_url }}" rel="noopener noreferrer" target="_blank">{{ r.source_url[:80] }}</a></p>{% endif %}
     </section>
   </div>
 
   {% if in_meals %}<p class="muted small inmeals noprint">Part of {% for m in in_meals %}<a href="/recipes/{{ m.id }}">{{ m.title }}</a>{{ ', ' if not loop.last }}{% endfor %}.</p>{% endif %}
+  {% include "_twists.html" %}
   {% with base = r %}{% include "_serve_with.html" %}{% endwith %}
 
   <div class="panels noprint">
@@ -129,6 +141,13 @@
     <details class="panel">
       <summary>History ({{ times_cooked }})</summary>
       <ul class="loglist">{% for l in logs %}<li><span class="day">{{ l.cooked_on.strftime('%d %b %Y') }}</span>{% if l.guests %} for {{ l.guests }}{% endif %}{% if l.rating %} · {{ '★' * l.rating }}{% endif %}{% if l.notes %} <span class="muted">– {{ l.notes }}</span>{% endif %}</li>{% endfor %}</ul>
+    </details>
+    {% endif %}
+    {% if versions %}
+    <details class="panel" id="versions">
+      <summary>Earlier versions ({{ versions|length }})</summary>
+      <ul class="loglist">{% for v in versions %}<li><span class="day">{{ v.created_at.strftime('%d %b %Y, %H:%M') if v.created_at }}</span> <span class="muted">{{ v.reason }}</span>
+        <form method="post" action="/versions/{{ v.id }}/restore" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="linkbtn">Restore</button></form></li>{% endfor %}</ul>
     </details>
     {% endif %}
     <details class="panel danger">
