@@ -1,5 +1,5 @@
 # Cookbook for TrueNAS SCALE, variant that uses an image built on the NAS itself (no GitHub needed).
-# Paste into Apps > Discover Apps > ⋮ > Install via YAML.
+# Paste into Apps > Discover Apps > (three-dot menu) > Install via YAML.
 # Before pasting, replace:
 #   tank                     -> your pool name (3 places)
 #   CHANGE_ME_DB_PASSWORD    -> a long password, letters and digits only (2 places)

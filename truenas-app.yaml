@@ -1,4 +1,4 @@
-# Cookbook for TrueNAS SCALE: paste into Apps > Discover Apps > ⋮ > Install via YAML.
+# Cookbook for TrueNAS SCALE: paste into Apps > Discover Apps > (three-dot menu) > Install via YAML.
 # The app image is built by GitHub Actions and pulled from GitHub's registry (ghcr.io); see TRUENAS.md.
 # Before pasting, replace:
 #   tank                     -> your pool name (3 places)
@@ -21,7 +21,7 @@ services:
 
   app:
     image: ghcr.io/pringsen/cookbook:latest
-    pull_policy: always   # every Start fetches the newest build
+    pull_policy: always
     restart: unless-stopped
     depends_on:
       db:
