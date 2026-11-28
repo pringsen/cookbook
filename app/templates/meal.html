@@ -1,0 +1,181 @@
+{% extends "base.html" %}
+{% block title %}{{ r.title }}{% endblock %}
+{% block content %}
+<article class="recipe mealpage">
+  <div class="recipehead">
+    {% if r.image %}<img class="hero" src="/media/{{ r.image }}" alt="">{% endif %}
+    <div class="headtext">
+      <p class="kicker">Meal{% if r.cookbooks %} · <a class="muted" href="/cookbooks/{{ r.cookbooks[0].id }}">{{ r.cookbooks[0].name }}</a>{% endif %}</p>
+      <h1>{{ r.title }}</h1>
+      {% if r.description %}<p class="lead">{{ r.description }}</p>{% endif %}
+      <ul class="meta">
+        {% set mains = chapters|selectattr('part.role', 'equalto', 'Main')|list|length %}
+        <li>{% if mains %}{{ 'Main' if mains == 1 else mains ~ ' mains' }}{% if chapters|length > mains %} + {{ chapters|length - mains }} {{ 'dish' if chapters|length - mains == 1 else 'dishes' }}{% endif %}{% else %}{{ chapters|length }} dishes{% endif %}</li>
+        {% if total %}<li>Total <b>{{ total|minutes }}</b></li>{% endif %}
+        {% if hands_on %}<li>Hands-on <b>{{ hands_on|minutes }}</b></li>{% endif %}
+        {% if r.servings %}<li>Serves <b>{{ servings }}</b></li>{% endif %}
+        {% if r.rating %}<li class="stars">{{ '★' * r.rating }}{{ '☆' * (5 - r.rating) }}</li>{% endif %}
+        <li>Cooked <b>{{ times_cooked }}×</b>{% if logs %}, last {{ logs[0].cooked_on.strftime('%d %b %Y') }}{% endif %}</li>
+      </ul>
+      {% if r.tag_list %}<div class="tags">{% for t in r.tag_list %}<a class="tag" href="/recipes?tag={{ t|urlencode }}">{{ t }}</a>{% endfor %}</div>{% endif %}
+      <div class="actions noprint">
+        {% if chapters %}<a class="btn primary" href="/recipes/{{ r.id }}/cook{% if servings and servings != r.servings %}?servings={{ servings }}{% endif %}">Start cooking</a>{% endif %}
+        <a class="btn" href="/recipes/{{ r.id }}/edit">Edit</a>
+        <form method="post" action="/recipes/{{ r.id }}/shopping" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="servings" value="{{ servings or '' }}"><input type="hidden" name="all" value="1">
+          <button class="btn">Add all to shopping list</button></form>
+        <form method="post" action="/recipes/{{ r.id }}/favorite" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}">
+          <button class="btn">{{ '♥' if r.favorite else '♡' }}</button></form>
+        <button class="btn" type="button" data-print>Print</button>
+      </div>
+    </div>
+  </div>
+
+  {% if chapters %}
+  <nav class="jump noprint" aria-label="Parts of this meal">
+    <a href="#menu">Menu</a><a href="#game-plan">Game plan</a>
+    {% for c in chapters %}<a href="#c{{ c.n }}"><i>{{ c.n }}</i>{{ c.r.title }}</a>{% endfor %}
+    {% if r.steps %}<a href="#together">Bring it together</a>{% endif %}
+  </nav>
+
+  <section class="menucard" id="menu">
+    <p class="kicker">The menu</p>
+    {% for c in chapters %}
+    <a class="course" href="#c{{ c.n }}">
+      {% if c.r.image %}<img src="/media/{{ c.r.image }}" alt="">{% else %}<span class="noimg">{{ c.r.title[:1] }}</span>{% endif %}
+      <span class="cbody"><span class="role {{ 'main' if c.part.role == 'Main' }}">{{ c.n }} · {{ c.part.role }}</span>
+        <strong>{{ c.r.title }}</strong>
+        {% if c.r.description %}<em>{{ c.r.description }}</em>{% endif %}</span>
+      <span class="cmeta">{% if c.r.prep_minutes %}Prep {{ c.r.prep_minutes|minutes }}<br>{% endif %}{% if c.r.cook_minutes %}Cook {{ c.r.cook_minutes|minutes }}<br>{% endif %}<span class="goto">Chapter {{ c.n }} ↓</span></span>
+    </a>
+    {% endfor %}
+  </section>
+  {% else %}
+  <div class="empty big"><p>This meal has no dishes yet.</p><a class="btn primary" href="/recipes/{{ r.id }}/edit">Add dishes</a></div>
+  {% endif %}
+
+  {% with base = r %}{% include "_serve_with.html" %}{% endwith %}
+
+  {% if chapters %}
+  <section class="gameplan" id="game-plan">
+    <div class="sechead">
+      <h2>Game plan</h2>
+      <form method="get" action="/recipes/{{ r.id }}#game-plan" class="serveat noprint">
+        {% if servings and servings != r.servings %}<input type="hidden" name="servings" value="{{ servings }}">{% endif %}
+        <label>Serve at <input type="time" name="serve" value="{{ serve_at }}" onchange="this.form.submit()"></label>
+        <noscript><button class="btn small">Update</button></noscript>
+      </form>
+    </div>
+    <p class="muted small">Worked out backwards from each dish's prep and cook times{% if not serve_at %}; pick a serving time to see clock times{% endif %}.</p>
+    <ol class="timeline">
+      {% for s in plan %}
+      <li class="{{ 'serve' if s.serve }}"><span class="t">{{ s.clock or ('Serve' if s.serve else s.rel) }}{% if s.clock and s.rel %}<small>{{ s.rel }}</small>{% endif %}</span>
+        <span class="who">{{ s.who }}</span><span class="what">{{ s.text }}</span></li>
+      {% endfor %}
+    </ol>
+    {% if missing %}<p class="muted small">No times yet for {{ missing|join(', ') }}. Add prep and cook times to place {{ 'it' if missing|length == 1 else 'them' }} in the plan.</p>{% endif %}
+  </section>
+
+  <div class="servingsbar noprint">
+    <form method="get" action="/recipes/{{ r.id }}" class="scaler">
+      <label>Servings for the whole meal <input type="number" name="servings" min="1" max="200" value="{{ servings or '' }}"></label>
+      {% if serve_at and serve_at != r.serve_at %}<input type="hidden" name="serve" value="{{ serve_at }}">{% endif %}
+      <button class="btn small">Scale</button>
+    </form>
+  </div>
+
+  <form method="post" action="/recipes/{{ r.id }}/shopping" id="shopform">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="servings" value="{{ servings or '' }}">
+  {% for c in chapters %}
+  <section class="chapter" id="c{{ c.n }}">
+    <div class="chap-head">
+      <span class="chap-num">{{ c.n }}</span>
+      <div><span class="role {{ 'main' if c.part.role == 'Main' }}">{{ c.part.role }}</span><h2><a href="/recipes/{{ c.r.id }}{% if c.servings and c.servings != c.r.servings %}?servings={{ c.servings }}{% endif %}">{{ c.r.title }}</a></h2></div>
+      <ul class="meta">{% if c.r.prep_minutes %}<li>Prep <b>{{ c.r.prep_minutes|minutes }}</b></li>{% endif %}{% if c.r.cook_minutes %}<li>Cook <b>{{ c.r.cook_minutes|minutes }}</b></li>{% endif %}{% if c.servings %}<li>For <b>{{ c.servings }}</b></li>{% endif %}</ul>
+    </div>
+    <div class="recipebody">
+      <section class="ingredients">
+        <h2>Ingredients</h2>
+        <ul class="inglist">
+          {% for line in c.lines %}
+            {% if is_header(line) %}<li class="inghead">{{ header_text(line) }}</li>
+            {% else %}<li><label><input type="checkbox" name="item" value="{{ c.part.id }}:{{ loop.index0 }}" checked class="noprint"> <span>{{ line }}</span></label></li>{% endif %}
+          {% else %}<li class="muted">No ingredients listed.</li>
+          {% endfor %}
+        </ul>
+      </section>
+      <section class="steps">
+        <h2>Method</h2>
+        <ol>{% for s in c.r.steps %}{% if is_header(s) %}<li class="stephead">{{ header_text(s) }}</li>{% else %}<li>{{ s }}</li>{% endif %}{% else %}<li class="muted">No steps yet.</li>{% endfor %}</ol>
+        {% if c.r.notes %}<p class="notes">{{ c.r.notes }}</p>{% endif %}
+        <p class="muted small noprint"><a href="/recipes/{{ c.r.id }}">Open on its own</a> · <a href="/recipes/{{ c.r.id }}/edit">Edit this dish</a></p>
+      </section>
+    </div>
+  </section>
+  {% endfor %}
+    <p class="noprint"><button class="btn small">Add checked ingredients to shopping list</button></p>
+  </form>
+
+  {% if r.steps %}
+  <section class="together" id="together">
+    <h2>Bring it together</h2>
+    <ol>{% for s in r.steps %}{% if is_header(s) %}<li class="stephead">{{ header_text(s) }}</li>{% else %}<li>{{ s }}</li>{% endif %}{% endfor %}</ol>
+  </section>
+  {% endif %}
+  {% endif %}
+  {% if r.notes %}<p class="notes">{{ r.notes }}</p>{% endif %}
+
+  <div class="panels noprint">
+    <details class="panel" id="cooked">
+      <summary>I cooked this</summary>
+      <form method="post" action="/recipes/{{ r.id }}/cooked" class="stack">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <div class="row">
+          <label>When <input type="date" name="cooked_on" value="{{ today.isoformat() }}"></label>
+          <label>Rating <select name="rating"><option value="">–</option>{% for i in range(5,0,-1) %}<option value="{{ i }}">{{ '★' * i }}</option>{% endfor %}</select></label>
+        </div>
+        <label>For whom <input name="guests" placeholder="e.g. Anna, Tom, the neighbours"></label>
+        <label>Notes <input name="notes" placeholder="e.g. beans needed longer"></label>
+        <button class="btn primary">Add to calendar</button>
+      </form>
+    </details>
+    <details class="panel">
+      <summary>Plan this</summary>
+      <form method="post" action="/recipes/{{ r.id }}/plan" class="stack">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <div class="row">
+          <label>Day <input type="date" name="day" value="{{ today.isoformat() }}"></label>
+          <label>Meal <select name="meal">{% for m in meals %}<option {{ 'selected' if m=='dinner' }}>{{ m }}</option>{% endfor %}</select></label>
+          <label>Servings <input type="number" name="servings" min="1" value="{{ servings or '' }}"></label>
+        </div>
+        <button class="btn primary">Add to meal planner</button>
+      </form>
+    </details>
+    <details class="panel">
+      <summary>Cookbooks</summary>
+      {% if cookbooks %}
+      <form method="post" action="/recipes/{{ r.id }}/cookbooks" class="stack">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <div class="checks">{% for c in cookbooks %}<label class="check"><input type="checkbox" name="cookbooks" value="{{ c.id }}" {{ 'checked' if c in r.cookbooks }}> {{ c.name }}</label>{% endfor %}</div>
+        <button class="btn">Save</button>
+      </form>
+      {% else %}<p class="muted">No cookbooks yet. <a href="/cookbooks">Create one</a>.</p>{% endif %}
+    </details>
+    {% if logs %}
+    <details class="panel">
+      <summary>History ({{ times_cooked }})</summary>
+      <ul class="loglist">{% for l in logs %}<li><span class="day">{{ l.cooked_on.strftime('%d %b %Y') }}</span>{% if l.guests %} for {{ l.guests }}{% endif %}{% if l.rating %} · {{ '★' * l.rating }}{% endif %}{% if l.notes %} <span class="muted">– {{ l.notes }}</span>{% endif %}</li>{% endfor %}</ul>
+    </details>
+    {% endif %}
+    <details class="panel danger">
+      <summary>Delete meal</summary>
+      <form method="post" action="/recipes/{{ r.id }}/delete">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <p>This removes the meal. Its dishes stay in your collection as separate recipes.</p>
+        <button class="btn dangerbtn">Delete “{{ r.title }}”</button>
+      </form>
+    </details>
+  </div>
+</article>
+{% endblock %}

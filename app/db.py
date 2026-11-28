@@ -68,14 +68,23 @@ class Recipe(Base):
     image: Mapped[str] = mapped_column(String(300), default="")  # file name in uploads
     rating: Mapped[int | None] = mapped_column(Integer, nullable=True)
     favorite: Mapped[bool] = mapped_column(Boolean, default=False)
-    kind: Mapped[str] = mapped_column(String(20), default="standard", server_default="standard")  # standard | bread
+    kind: Mapped[str] = mapped_column(String(20), default="standard", server_default="standard")  # standard | bread | meal
     bread: Mapped[str] = mapped_column(Text, default="", server_default="")  # JSON spec, see bread.py
+    # Meals only: usual serving time "HH:MM", the start of the game plan.
+    serve_at: Mapped[str] = mapped_column(String(5), default="", server_default="")
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
 
     cookbooks: Mapped[list["Cookbook"]] = relationship(secondary=recipe_cookbook, back_populates="recipes")
     logs: Mapped[list["CookLog"]] = relationship(back_populates="recipe", order_by="CookLog.cooked_on.desc()")
+    # A meal (kind == "meal") is made of parts, each a normal recipe with a role (main, side, ...).
+    parts: Mapped[list["MealPart"]] = relationship(
+        foreign_keys="MealPart.meal_id", back_populates="meal", order_by="MealPart.position",
+        cascade="all, delete-orphan")
+    pairings: Mapped[list["Pairing"]] = relationship(
+        foreign_keys="Pairing.recipe_id", back_populates="recipe", order_by="Pairing.id",
+        cascade="all, delete-orphan")
 
     @property
     def tag_list(self) -> list[str]:
@@ -90,6 +99,49 @@ class Recipe(Base):
     @property
     def steps(self) -> list[str]:
         return [s.strip() for s in self.instructions.splitlines() if s.strip()]
+
+
+ROLES = ["Main", "Side", "Starter", "Sauce", "Salad", "Bread", "Dessert", "Drink"]
+
+
+class MealPart(Base):
+    """One dish of a meal: a link to a normal recipe plus its role and optional servings override."""
+    __tablename__ = "meal_parts"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    meal_id: Mapped[int] = mapped_column(ForeignKey("recipes.id", ondelete="CASCADE"), index=True)
+    recipe_id: Mapped[int] = mapped_column(ForeignKey("recipes.id", ondelete="CASCADE"), index=True)
+    role: Mapped[str] = mapped_column(String(40), default="Side")
+    position: Mapped[int] = mapped_column(Integer, default=0)
+    servings: Mapped[int | None] = mapped_column(Integer, nullable=True)  # None = the meal's servings
+
+    meal: Mapped[Recipe] = relationship(foreign_keys=[meal_id], back_populates="parts")
+    recipe: Mapped[Recipe] = relationship(foreign_keys=[recipe_id])
+
+
+class Pairing(Base):
+    """'Serve with' idea for a recipe or meal. Either links one of your recipes (side_id) or is only an
+    idea (title + note), e.g. suggested by the AI, until you turn it into a recipe."""
+    __tablename__ = "pairings"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    recipe_id: Mapped[int] = mapped_column(ForeignKey("recipes.id", ondelete="CASCADE"), index=True)
+    side_id: Mapped[int | None] = mapped_column(ForeignKey("recipes.id", ondelete="CASCADE"), nullable=True)
+    title: Mapped[str] = mapped_column(String(300), default="")
+    note: Mapped[str] = mapped_column(String(500), default="")
+    role: Mapped[str] = mapped_column(String(40), default="Side")
+    source: Mapped[str] = mapped_column(String(10), default="mine")  # mine | ai
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+    recipe: Mapped[Recipe] = relationship(foreign_keys=[recipe_id], back_populates="pairings")
+    side: Mapped[Recipe | None] = relationship(foreign_keys=[side_id])
+
+    @property
+    def label(self) -> str:
+        return self.side.title if self.side else self.title
+
+    @property
+    def is_idea(self) -> bool:
+        """An AI idea that has not been turned into a recipe yet (shown faded)."""
+        return self.side_id is None
 
 
 class Cookbook(Base):
@@ -160,6 +212,7 @@ NEW_COLUMNS = {
     "recipes": {
         "kind": "VARCHAR(20) NOT NULL DEFAULT 'standard'",
         "bread": "TEXT NOT NULL DEFAULT ''",
+        "serve_at": "VARCHAR(5) NOT NULL DEFAULT ''",
     },
 }
 

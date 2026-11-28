@@ -86,6 +86,9 @@
     </section>
   </div>
 
+  {% if in_meals %}<p class="muted small inmeals noprint">Part of {% for m in in_meals %}<a href="/recipes/{{ m.id }}">{{ m.title }}</a>{{ ', ' if not loop.last }}{% endfor %}.</p>{% endif %}
+  {% with base = r %}{% include "_serve_with.html" %}{% endwith %}
+
   <div class="panels noprint">
     <details class="panel" id="cooked">
       <summary>I cooked this</summary>
@@ -132,7 +135,7 @@
       <summary>Delete recipe</summary>
       <form method="post" action="/recipes/{{ r.id }}/delete">
         <input type="hidden" name="csrf" value="{{ csrf }}">
-        <p>This removes the recipe and its photo. Calendar entries stay.</p>
+        <p>This removes the recipe and its photo. Calendar entries stay.{% if in_meals %} It is also taken out of {{ in_meals|length }} meal{{ 's' if in_meals|length != 1 }}.{% endif %}</p>
         <button class="btn dangerbtn">Delete “{{ r.title }}”</button>
       </form>
     </details>

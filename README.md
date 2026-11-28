@@ -11,8 +11,9 @@ This README is two things at once:
    > (tech stack, data model, routes, business rules, AI integration, Docker/TrueNAS deployment). Keep the
    > file layout. When done, run the acceptance tests in section 13 against the Docker Compose stack.
 
-Version described: **1.4** (November 2026): book-like design, tablet mode, e-paper mode, cook mode, kitchen display,
-bread recipes with a baker's percentage calculator, sourdough levain calculator, e-paper whole-recipe view sized to the display.
+Version described: **1.5** (November 2026): book-like design, tablet mode, e-paper mode, cook mode, kitchen display,
+bread recipes with a baker's percentage calculator, sourdough levain calculator, e-paper whole-recipe view sized to the display,
+**meals made of several dishes** (main, sides…) with a game plan and "Serve with" ideas (your recipes and AI alternatives).
 
 ---
 
@@ -32,6 +33,8 @@ from desktop and phone browsers on the home network.
 | Manual entry | "Write a recipe" form. |
 | Bread recipes | A recipe can be of type **Bread**. Instead of an ingredient list it stores a baker's percentage formula (same layout as a bakery spreadsheet): flour blend (each flour as % of total flour), other ingredients as % of flour (water, salt, oil…, liquids marked), levain as % of flour and its composition. Dough size = number of pieces × piece weight, or a target dough weight. The recipe page shows a table with **Recipe / Levain / Final dough** columns (% and grams), total hydration, and lets you resize (e.g. 28 × 75 g) without editing; the table updates live while you type. Live preview while editing. Shopping list and cook mode use the computed grams. |
 | Levain calculator | For sourdough: build the levain from a starter with a feed ratio starter : water : flour (e.g. 1:3:5) and a **starter hydration** input (e.g. 60 % stiff or 100 % liquid). Shows grams of starter, water and flour, the resulting levain hydration and its total flour/water. Inside a bread recipe it is a switch: the levain's water % then follows from the ratio, and the build amount can include an extra % (leftover in the jar). Stand-alone page at `/levain`; results update live while you type (no Calculate button). |
+| Meals | A recipe can be of type **Meal**: several dishes, each a normal recipe from the collection with a **role** (Main, Side, Starter, Sauce, Salad, Bread, Dessert, Drink) and optional own servings. The meal page has a **menu card** (one row per dish: picture, role, name, times, link to its chapter), **Serve with** ideas, a **game plan** (timeline worked out backwards from a serving time using each dish's prep and cook times), one numbered **chapter** per dish (ingredients + method, scaled to the meal's servings) and a "Bring it together" section (the meal's own steps). A sticky jump bar links the sections. Cook mode, planner, shopping list and kitchen display treat a meal as one entry and expand its dishes. |
+| Serve with | Every recipe and meal has a "Serve with" row: your own recipes that go with it (add any recipe with a role) and **AI alternatives** ("Suggest more" asks Claude for 3 ideas). AI ideas are shown faded with an "✦ AI" badge until you turn one into a recipe with **Create recipe**: Claude drafts the full recipe, which opens in the normal form; after saving you choose to add it to the meal, replace one of its dishes (the replaced dish stays as an alternative), or only keep it as an alternative, and optionally to suggest it with the meal's main dish everywhere. On a meal, a "Serve with" recipe can be added or swapped in with one click; a meal also shows the ideas of its main dish. "Write a new side dish" opens a blank form that adds the result to the meal. |
 | Cookbooks | User-defined collections (name, description, colour). A recipe can be in several cookbooks. Add/remove recipes from either side. |
 | Cooking calendar | Log what was cooked, on which date, **for whom** (free text, comma separated), notes and rating. Month grid view, list of the month, filter by person. Each recipe page shows how often and when it was cooked, with history. Entries can be for a recipe or free text ("Leftover stir fry"). |
 | Meal planner | Week view (Mon–Sun) with meals breakfast / lunch / dinner / snack. Add a recipe (with optional servings) or a note ("Eating out") to any day. Mark a planned meal as cooked (creates a calendar entry). Navigate weeks. |
@@ -102,8 +105,9 @@ cookbook/
     ├── auth.py                # scrypt password hashing
     ├── ingredients.py         # ingredient-line parser, scaling, unit merging
     ├── importer.py            # URL fetch + schema.org parsing
-    ├── ai.py                  # Claude photo/text → recipe
+    ├── ai.py                  # Claude photo/text → recipe, serve-with ideas, recipe drafts
     ├── bread.py               # baker's percentages + levain build (section 6.7)
+    ├── meals.py               # meals: parts, game plan, serve-with ideas (section 6.6a)
     ├── main.py                # FastAPI app, all routes, helpers
     ├── static/  style.css, app.js, icon.svg,
     │            fonts/ (Newsreader + Inter woff2, OFL licences)
@@ -114,7 +118,8 @@ cookbook/
         shopping.html, settings.html, error.html,
         cook.html (step-by-step cook mode), kitchen.html (kitchen display),
         _bread_editor.html (bread form part), _bread_table.html (recipe/levain/final table),
-        _bread_lists.html (levain + final dough lists for cook mode), _levain_build.html, levain.html
+        _bread_lists.html (levain + final dough lists for cook mode), _levain_build.html, levain.html,
+        meal.html (meal page), _serve_with.html (Serve with row), _part_row.html (meal editor row)
 ```
 
 ---
@@ -153,15 +158,27 @@ Helpers `get_setting(db, key, default)` and `set_setting(db, key, value)`.
 `cook_minutes` int null · `ingredients` text (one ingredient per line; a line ending in `:` or starting with `#`
 is a section header) · `instructions` text (one step per line; header rule same as ingredients) · `notes` text ·
 `tags` str(500) (comma separated) · `source_url` str(1000) · `image` str(300) (file name in uploads) ·
-`rating` int null (1–5) · `favorite` bool · `kind` str(20) `standard|bread` (default standard) · `bread` text (JSON
-bread spec, see 6.7; empty for standard recipes) · `created_by_id` FK users ON DELETE SET NULL · `created_at` ·
+`rating` int null (1–5) · `favorite` bool · `kind` str(20) `standard|bread|meal` (default standard) · `bread` text (JSON
+bread spec, see 6.7; empty for standard recipes) · `serve_at` str(5) (meals: usual serving time `HH:MM`, default '') ·
+For a meal, `ingredients` is empty and `instructions` holds the "Bring it together" steps. · `created_by_id` FK users ON DELETE SET NULL · `created_at` ·
 `updated_at` (onupdate now).
-Relationships: `cookbooks` (many-to-many), `logs` (CookLog, ordered by cooked_on desc).
+Relationships: `cookbooks` (many-to-many), `logs` (CookLog, ordered by cooked_on desc), `parts` (MealPart where
+`meal_id` = this recipe, ordered by position, delete-orphan), `pairings` (Pairing where `recipe_id` = this recipe).
 Properties: `tag_list`, `total_minutes` (prep+cook, None if both None), `steps` (non-empty instruction lines).
 
 **Migration**: `create_all()` does not add columns to existing tables. `init_db()` therefore checks a
-`NEW_COLUMNS` map (`recipes.kind VARCHAR(20) NOT NULL DEFAULT 'standard'`, `recipes.bread TEXT NOT NULL DEFAULT ''`)
+`NEW_COLUMNS` map (`recipes.kind VARCHAR(20) NOT NULL DEFAULT 'standard'`, `recipes.bread TEXT NOT NULL DEFAULT ''`,
+`recipes.serve_at VARCHAR(5) NOT NULL DEFAULT ''`)
 with `inspect()` and runs `ALTER TABLE … ADD COLUMN` for each missing one, so a v1.2 database upgrades in place.
+
+**meal_parts** (dishes of a meal): `id` · `meal_id` FK recipes CASCADE indexed · `recipe_id` FK recipes CASCADE
+indexed (deleting a dish removes it from its meals) · `role` str(40) (one of `ROLES` = Main, Side, Starter, Sauce, Salad,
+Bread, Dessert, Drink) · `position` int · `servings` int null (null = the meal's servings).
+
+**pairings** ("Serve with"): `id` · `recipe_id` FK recipes CASCADE (the recipe or meal it belongs to) · `side_id` FK
+recipes CASCADE null (a linked recipe; null = only an idea) · `title` str(300) · `note` str(500) (why it fits) ·
+`role` str(40) · `source` str(10) `mine|ai` · `created_at`. Properties `label` (side title or title) and `is_idea`
+(`side_id` is null → shown faded as "AI alternative").
 
 **cookbooks**: `id` · `name` str(200) · `description` text · `color` str(20) default `#c2410c` · `created_at`.
 Relationship `recipes` ordered by title.
@@ -242,6 +259,25 @@ names. On phones (< 640 px) entries collapse into small coloured bars.
 
 Deletes the image file; copies the title into its CookLogs (so the calendar keeps the name); meal-plan entries
 cascade; cookbook links cascade.
+
+### 6.6a Meals (`app/meals.py`)
+
+- Part servings: the part's own `servings` if set (scaled by the same ratio when the meal page is viewed for a
+  different number of servings), else the meal's servings (or the viewed servings), else the recipe's own.
+  Ingredient lines are scaled per dish (bread dishes via the bread calculator).
+- Meal meta: total = longest dish (prep + cook); hands-on = sum of prep times.
+- Game plan: for each dish with times, "Start: <first step>" at −(prep + cook) and, when it has both, "Prep done;
+  cooking time X from here." at −cook; sorted earliest first; final row "Serve" at 0. With a serving time
+  (`?serve=HH:MM`, else `serve_at`) rows show clock times plus the relative time. Dishes without times are listed
+  below the plan.
+- Cook mode / kitchen display: ingredients and steps of all dishes in one list, a section header per dish
+  ("1 · Main: Short ribs:"), then "Bring it together:" with the meal's steps.
+- Shopping: from the meal page (checked items or `all=1`) and from the planner, every dish's scaled lines are added
+  with the note "<meal> · <dish>", merged as in 6.3.
+- Serve with on a meal: the meal's own pairings plus those of its Main dishes, without dishes already in the meal,
+  de-duplicated; own recipes before AI ideas. Using one (`/pairings/{id}/use`): add as a new part, or swap with a
+  chosen part (the replaced dish becomes a pairing of the meal; servings override is reset).
+- A meal cannot contain meals or itself. Switching a meal to another type removes its parts.
 
 ### 6.7 Bread: baker's percentages and levain (`app/bread.py`)
 
@@ -324,6 +360,13 @@ accepts `piece_weight` / `total` too, so a resized dough carries into it.
   "Note from the user: …".
 - Page text (URL fallback): visible text of the page (scripts/styles/nav/header/footer removed, max 60 000 chars)
   wrapped in `<page>…</page>` with "Extract the recipe from this web page text (source: URL)."
+- Serve-with ideas (`suggest_pairings`): same request pattern with schema `{ideas: [{title, note, role}]}` (role enum
+  without Main), max_tokens 2000; the prompt gives the meal/dish context (title, description, dishes with roles, steps
+  that mention °C) and the ideas already listed, and asks for 3. Saved as pairings with `source=ai`, `side_id` null.
+- Draft from an idea (`draft_recipe`): RECIPE_SCHEMA with a system prompt that **writes** a complete recipe in the
+  language of the dish name (metric units, °C, times; one timing tip in notes; `found` always true) for the idea's
+  title and note, the meal context and the meal's servings. Without an API key or on an error, the form opens with
+  only the title/note and a hint.
 - Response handling: `stop_reason == "refusal"` → "The AI declined…"; `max_tokens` → "too long"; parse the
   text blocks as JSON; `found == false` → "No recipe could be found". Map SDK errors to friendly messages:
   AuthenticationError (key rejected), NotFoundError (model not found), RateLimitError, other APIStatusError,
@@ -362,9 +405,11 @@ session. Errors render `error.html` with code and friendly text.
 | GET/POST `/setup` | create first user (admin); only while no users exist; password ≥ 8 chars |
 | GET/POST `/login`, POST `/logout` | sign in/out; `next` must be a local path |
 | GET `/` | home: counts (recipes, cookbooks, unchecked shopping items), next 7 days of plan, 8 newest recipes, 6 latest calendar entries |
-| GET `/recipes` | list; query `q` (ILIKE on title/tags/ingredients/description), `tag`, `fav`, `kind=bread`, `sort` = title/new/rating; tag bar with "Breads" |
-| GET/POST `/recipes/new` | manual form (`?cookbook=ID` preselects, `?kind=bread` opens the bread editor) |
-| GET `/recipes/{id}` | detail; `?servings=N` scaling; for bread `?servings=<pieces>&piece_weight=G` or `?total=G` resizes the dough |
+| GET `/recipes` | list; query `q` (ILIKE on title/tags/ingredients/description), `tag`, `fav`, `kind=bread|meal`, `sort` = title/new/rating; tag bar with "Meals" and "Breads"; meal cards show "Meal · n dishes" |
+| GET/POST `/recipes/new` | manual form (`?cookbook=ID` preselects, `?kind=bread` opens the bread editor, `?kind=meal` the meal editor; `?meal=ID&role=Side` writes a dish for a meal, the form then has "After saving: add as <role> / replace <dish> / only keep as alternative" and "Also suggest it with <main>") |
+| GET `/recipes/{id}` | detail; `?servings=N` scaling; for bread `?servings=<pieces>&piece_weight=G` or `?total=G` resizes the dough; meals render `meal.html` (`?serve=HH:MM` sets the game plan's serving time) |
+| POST `/recipes/{id}/pairings/add` (`side_id`, `role`), `/recipes/{id}/pairings/suggest` (AI) | Serve with: add one of your recipes / ask the AI for ideas |
+| POST `/pairings/{id}/delete` (`back`), `/pairings/{id}/use` (`meal_id`, optional `part_id` to swap), `/pairings/{id}/draft` (`meal_id`) | remove/dismiss; put into a meal; AI-draft a recipe from an idea (returns the pre-filled form) |
 | GET `/levain?target=45&s=1&w=3&f=5&h=100` | stand-alone levain calculator (works without JS, live with JS) |
 | GET/POST `/recipes/{id}/edit` | edit; image upload / remove / keep |
 | POST `/recipes/{id}/delete`, `/favorite`, `/cookbooks`, `/shopping`, `/cooked`, `/plan` | actions from the detail page |
@@ -609,10 +654,22 @@ OCI labels (links the package to the repo), using `GITHUB_TOKEN` with `packages:
 18. `/levain?target=45&s=1&w=3&f=5&h=100` shows 5 g starter, 15 g water, 25 g flour, 63.6 % hydration;
     `h=60` shows 60 %. In a browser, typing a new hydration updates the result without a button. Enabling the build in a bread recipe sets the levain water to the build hydration.
 19. Starting a v1.2 database with v1.3 adds `recipes.kind` and `recipes.bread`; existing recipes open as standard.
+    Starting a v1.4 database with v1.5 adds `recipes.serve_at` and the tables `meal_parts` and `pairings`.
 20. E-paper mode: `/recipes/{id}/cook` shows the whole recipe (`cookpage`, "One step at a time"); `?step=2&view=steps`
     shows "Step 2 of n" and its links keep `view=steps`. Standard mode: `/recipes/{id}/cook` is step 0 with a
     "Whole recipe" button; `?view=page` shows the whole recipe. Kitchen display at 1650 × 1240 px in e-paper mode
     shows 7 days and "Cooking today"; at 600 × 800 px 3 days and no "Cooking today".
+21. Meals: create "Short ribs" (4 servings, prep 30, cook 180), "Potato purée" (prep 10, cook 25) and "Baked beans"
+    (6 servings, prep 10, cook 60), then a meal "Short-rib Sunday" (serves 4, serve at 18:30) with Main = Short ribs,
+    Side = Potato purée, Side = Baked beans. The meal page shows the menu with 3 dishes, total 3 h 30, the game plan
+    starting "15:00 · 1 · Short ribs" and ending "18:30 Serve", and chapters 1–3; the beans chapter is scaled to 4.
+    "Add all to shopping list" adds the lines of all three dishes with notes "Short-rib Sunday · <dish>".
+    Planned in the planner, the entry lists the three dishes; "Add this week's ingredients" expands them.
+    Cook mode lists all dishes' steps under their headers.
+22. Serve with: on Short ribs add "Coleslaw" as Side; the meal page shows it with "Add to the meal / Instead of …";
+    "Use" with "Instead of Baked beans" swaps them (Baked beans becomes an alternative). An AI idea (mocked) is shown
+    faded; "Create recipe" opens the form with "After saving"; saving with "Add" adds it to the meal and links the idea.
+    Deleting a dish removes it from the meal.
 
 ---
 

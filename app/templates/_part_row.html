@@ -1,0 +1,7 @@
+<div class="partrow">
+  <span class="partmove"><button type="button" class="linkbtn" data-part-up aria-label="Move up">↑</button><button type="button" class="linkbtn" data-part-down aria-label="Move down">↓</button></span>
+  <select name="part_role" aria-label="Role">{% for ro in ROLES %}<option {{ 'selected' if ro == sel_role }}>{{ ro }}</option>{% endfor %}</select>
+  <select name="part_recipe" aria-label="Recipe"><option value="">– pick a recipe –</option>{% for d in dishes %}<option value="{{ d.id }}" {{ 'selected' if d.id == sel_recipe }}>{{ d.title }}</option>{% endfor %}</select>
+  <input type="number" name="part_servings" min="1" value="{{ sel_srv or '' }}" placeholder="for …" aria-label="Servings for this dish (optional)">
+  <button type="button" class="linkbtn" data-part-remove aria-label="Remove dish">×</button>
+</div>

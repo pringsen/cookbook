@@ -17,12 +17,12 @@ from sqlalchemy import func, or_, select
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import ai, bread, config, importer
+from . import ai, bread, config, importer, meals
 from . import ingredients as ing
 from .auth import hash_password, verify_password
 from .db import (
-    CookLog, Cookbook, MealPlan, Recipe, SessionLocal, ShoppingItem, User, get_setting, init_db,
-    set_setting,
+    ROLES, CookLog, Cookbook, MealPart, MealPlan, Pairing, Recipe, SessionLocal, ShoppingItem, User,
+    get_setting, init_db, set_setting,
 )
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -68,6 +68,8 @@ templates.env.globals["is_header"] = ing.is_header
 templates.env.globals["header_text"] = ing.header_text
 templates.env.globals["amount"] = ing.display_amount
 templates.env.filters["grams"] = bread.g
+templates.env.globals["ROLES"] = ROLES
+templates.env.globals["meal_minutes"] = meals.meal_minutes
 
 
 class Redirect(Exception):
@@ -307,8 +309,8 @@ def recipe_list(request: Request, q: str = "", tag: str = "", fav: int = 0, sort
             stmt = stmt.where(Recipe.tags.ilike(f"%{tag}%"))
         if fav:
             stmt = stmt.where(Recipe.favorite.is_(True))
-        if kind == "bread":
-            stmt = stmt.where(Recipe.kind == "bread")
+        if kind in ("bread", "meal"):
+            stmt = stmt.where(Recipe.kind == kind)
         order = {"new": Recipe.created_at.desc(), "rating": Recipe.rating.desc().nulls_last()}.get(sort, Recipe.title)
         recipes = db.scalars(stmt.order_by(order, Recipe.title)).all()
         if tag:  # exact tag match after the coarse SQL filter
@@ -325,15 +327,35 @@ def recipe_or_404(db, rid: int) -> Recipe:
     return r
 
 
+def dish_choices(db, exclude: int | None = None) -> list[Recipe]:
+    """Recipes that can be a part of a meal (anything but meals)."""
+    return [r for r in db.scalars(select(Recipe).where(Recipe.kind != "meal").order_by(Recipe.title)).all()
+            if r.id != exclude]
+
+
+def meal_context(db, meal_id, pairing_id=None, role: str = "") -> dict:
+    """Template context for a recipe written for a meal ("Write a new dish" / "Create recipe" from an idea)."""
+    meal = db.get(Recipe, meal_id) if meal_id else None
+    pairing = db.get(Pairing, pairing_id) if pairing_id else None
+    if meal and meal.kind != "meal":
+        # an idea on a normal recipe: the new recipe becomes its "Serve with" dish
+        return {"pair_for": meal, "pairing": pairing, "for_meal": None, "role": role or (pairing.role if pairing else "Side")}
+    return {"for_meal": meal, "pairing": pairing, "pair_for": None,
+            "role": role if role in ROLES else (pairing.role if pairing else "Side")}
+
+
 @app.get("/recipes/new", response_class=HTMLResponse)
-def recipe_new(request: Request, cookbook: int | None = None, kind: str = "standard"):
+def recipe_new(request: Request, cookbook: int | None = None, kind: str = "standard", meal: int | None = None,
+               role: str = "", pairing: int | None = None, title: str = ""):
     with db_session() as db:
         user = current_user(request, db)
         cookbooks = db.scalars(select(Cookbook).order_by(Cookbook.name)).all()
+        draft = importer.RecipeDraft(title=title) if title else None
         return render(request, "recipe_form.html", {
-            "recipe": None, "draft": None, "cookbooks": cookbooks,
+            "recipe": None, "draft": draft, "cookbooks": cookbooks,
             "selected_cookbooks": {cookbook} if cookbook else set(),
-            "kind": "bread" if kind == "bread" else "standard", "bread_spec": bread.default_spec()}, user=user)
+            "kind": kind if kind in ("bread", "meal") else "standard", "bread_spec": bread.default_spec(),
+            "dishes": dish_choices(db), **meal_context(db, meal, pairing, role)}, user=user)
 
 
 def apply_form(db, r: Recipe, form) -> None:
@@ -348,7 +370,14 @@ def apply_form(db, r: Recipe, form) -> None:
     r.tags = ", ".join(t.strip() for t in str(form.get("tags", "")).split(",") if t.strip())[:500]
     r.source_url = str(form.get("source_url", "")).strip()[:1000]
     r.rating = to_int(form.get("rating"))
-    r.kind = "bread" if form.get("kind") == "bread" else "standard"
+    kind = form.get("kind")
+    r.kind = kind if kind in ("bread", "meal") else "standard"
+    if r.kind == "meal":
+        r.ingredients = ""  # the parts hold the ingredients
+        r.serve_at = str(form.get("serve_at", "")).strip()[:5] if meals.parse_time(str(form.get("serve_at", ""))) else ""
+        set_parts(db, r, form)
+    elif r.parts:
+        r.parts.clear()
     if r.kind == "bread":
         spec = bread.from_form(form)
         res = bread.compute(spec)
@@ -357,6 +386,23 @@ def apply_form(db, r: Recipe, form) -> None:
         r.ingredients = bread.ingredients_text(res)  # totals, for search / shopping list / cook mode
     ids = [to_int(x) for x in form.getlist("cookbooks")]
     r.cookbooks = list(db.scalars(select(Cookbook).where(Cookbook.id.in_([i for i in ids if i])))) if ids else []
+
+
+def set_parts(db, meal: Recipe, form) -> None:
+    """Replace a meal's parts with the rows of the editor (role, recipe, optional servings)."""
+    roles, rids, srv = form.getlist("part_role"), form.getlist("part_recipe"), form.getlist("part_servings")
+    rows = []
+    for i, rid in enumerate(rids):
+        rid = to_int(rid)
+        dish = db.get(Recipe, rid) if rid else None
+        if not dish or dish.kind == "meal" or dish.id == meal.id:
+            continue
+        role = str(roles[i]) if i < len(roles) and str(roles[i]) in ROLES else "Side"
+        rows.append((dish.id, role, to_int(srv[i]) if i < len(srv) else None))
+    meal.parts.clear()
+    db.flush()
+    for pos, (rid, role, s) in enumerate(rows):
+        meal.parts.append(MealPart(recipe_id=rid, role=role, position=pos, servings=s))
 
 
 async def apply_image(r: Recipe, form) -> None:
@@ -388,19 +434,47 @@ async def recipe_create(request: Request):
         apply_form(db, r, form)
         await apply_image(r, form)
         db.add(r)
+        db.flush()
+        back = link_new_dish(db, r, form)
         db.commit()
-        flash(request, f"Saved “{r.title}”.")
-        return go(f"/recipes/{r.id}")
+        flash(request, f"Saved “{r.title}”." + (" Added to the meal." if back and form.get("after", "add") != "keep" and form.get("for_meal") else ""))
+        return go(back or f"/recipes/{r.id}")
 
 
-def bread_result(r: Recipe, servings=None, piece_weight=None, total=None):
-    """Bread calculation for a recipe, optionally resized (pieces, piece weight or total dough weight)."""
-    spec = bread.load(r.bread)
-    pw = piece_weight if piece_weight else None
-    if pw is None and not total and spec.get("total_weight"):
-        # recipe saved with a target total: keep the per-piece weight when only the count changes
-        pw = spec["total_weight"] / max(1, spec.get("pieces") or 1)
-    return bread.compute(spec, pieces=servings, piece_weight=pw, total_weight=total)
+def link_new_dish(db, r: Recipe, form) -> str:
+    """After saving a recipe written for a meal or from a "Serve with" idea: link it where it belongs.
+    Returns the page to go back to (the meal), or ''."""
+    pairing = db.get(Pairing, to_int(form.get("pairing_id"))) if form.get("pairing_id") else None
+    if pairing:
+        pairing.side_id, pairing.title = r.id, r.title
+    pair_for = db.get(Recipe, to_int(form.get("pair_for"))) if form.get("pair_for") else None
+    if pair_for and not pairing and pair_for.id != r.id:
+        db.add(Pairing(recipe_id=pair_for.id, side_id=r.id, role=str(form.get("role") or "Side")))
+    meal = db.get(Recipe, to_int(form.get("for_meal"))) if form.get("for_meal") else None
+    if not meal or meal.kind != "meal":
+        return f"/recipes/{pair_for.id}" if pair_for else ""
+    role = str(form.get("role", "Side"))
+    role = role if role in ROLES else "Side"
+    after = str(form.get("after", "add"))
+    if after.startswith("replace:"):
+        part = db.get(MealPart, to_int(after.split(":", 1)[1]))
+        if part and part.meal_id == meal.id:
+            # the replaced dish stays around as an alternative
+            if not any(p.side_id == part.recipe_id for p in meal.pairings):
+                db.add(Pairing(recipe_id=meal.id, side_id=part.recipe_id, role=part.role))
+            part.recipe_id, part.servings = r.id, None
+    elif after == "add":
+        meal.parts.append(MealPart(recipe_id=r.id, role=role, position=len(meal.parts)))
+    elif not pairing:  # keep: remember it as an alternative for this meal
+        db.add(Pairing(recipe_id=meal.id, side_id=r.id, role=role))
+    if form.get("pair_main"):
+        for p in meal.parts:
+            if p.role == "Main" and p.recipe_id != r.id and not any(x.side_id == r.id for x in p.recipe.pairings):
+                db.add(Pairing(recipe_id=p.recipe_id, side_id=r.id, role=role))
+    return f"/recipes/{meal.id}"
+
+
+bread_result = meals.bread_result
 
 
 @app.get("/recipes/{rid}", response_class=HTMLResponse)
@@ -409,6 +483,8 @@ def recipe_view(request: Request, rid: int, servings: int | None = None, piece_w
     with db_session() as db:
         user = current_user(request, db)
         r = recipe_or_404(db, rid)
+        if r.kind == "meal":
+            return meal_view(request, db, user, r, servings)
         factor = 1.0
         res = None
         if r.kind == "bread":
@@ -424,7 +500,26 @@ def recipe_view(request: Request, rid: int, servings: int | None = None, piece_w
             "r": r, "lines": lines, "servings": servings or r.servings, "factor": factor, "res": res,
             "piece_weight": piece_weight, "total": total,
             "cookbooks": cookbooks, "logs": r.logs[:10], "times_cooked": len(r.logs),
-            "meals": MEALS}, user=user)
+            "meals": MEALS, "ideas": meals.serve_with(r), "dishes": dish_choices(db, r.id),
+            "in_meals": in_meals(db, r), "ai_ready": bool(ai_settings(db)[0])}, user=user)
+
+
+def in_meals(db, r: Recipe) -> list[Recipe]:
+    return list(db.scalars(select(Recipe).join(MealPart, MealPart.meal_id == Recipe.id)
+                           .where(MealPart.recipe_id == r.id).distinct().order_by(Recipe.title)))
+
+
+def meal_view(request: Request, db, user, r: Recipe, servings: int | None):
+    serve_at = request.query_params.get("serve") or r.serve_at
+    plan, missing = meals.game_plan(r, serve_at)
+    total, hands_on = meals.meal_minutes(r)
+    cookbooks = db.scalars(select(Cookbook).order_by(Cookbook.name)).all()
+    return render(request, "meal.html", {
+        "r": r, "chapters": meals.chapters(r, servings), "servings": servings or r.servings,
+        "plan": plan, "missing": missing, "serve_at": serve_at if meals.parse_time(serve_at) else "",
+        "total": total, "hands_on": hands_on, "ideas": meals.serve_with(r), "dishes": dish_choices(db, r.id),
+        "ai_ready": bool(ai_settings(db)[0]), "cookbooks": cookbooks, "logs": r.logs[:10],
+        "times_cooked": len(r.logs), "meals": MEALS}, user=user)
 
 
 @app.get("/recipes/{rid}/edit", response_class=HTMLResponse)
@@ -436,7 +531,7 @@ def recipe_edit(request: Request, rid: int):
         return render(request, "recipe_form.html", {
             "recipe": r, "draft": None, "cookbooks": cookbooks,
             "selected_cookbooks": {c.id for c in r.cookbooks},
-            "kind": r.kind, "bread_spec": bread.load(r.bread)}, user=user)
+            "kind": r.kind, "bread_spec": bread.load(r.bread), "dishes": dish_choices(db, r.id)}, user=user)
 
 
 @app.post("/recipes/{rid}/edit")
@@ -498,8 +593,19 @@ async def recipe_to_shopping(request: Request, rid: int):
     with db_session() as db:
         current_user(request, db)
         r = recipe_or_404(db, rid)
-        picked = {to_int(x) for x in form.getlist("item")}
         servings = to_int(form.get("servings"))
+        if r.kind == "meal":
+            picked_m = set(form.getlist("item"))
+            n = 0
+            for c in meals.chapters(r, servings):
+                for i, line in enumerate(c.lines):
+                    if (form.get("all") or f"{c.part.id}:{i}" in picked_m) and not ing.is_header(line):
+                        add_to_shopping(db, line, 1.0, f"{r.title} · {c.r.title}")
+                        n += 1
+            db.commit()
+            flash(request, f"Added {n} item{'s' if n != 1 else ''} to the shopping list.")
+            return go(f"/recipes/{rid}" + (f"?servings={servings}" if servings else ""))
+        picked = {to_int(x) for x in form.getlist("item")}
         factor = servings / r.servings if servings and r.servings else 1.0
         all_lines = ing.lines(r.ingredients)
         if r.kind == "bread":  # amounts already resized by the bread calculator
@@ -542,6 +648,117 @@ async def recipe_plan(request: Request, rid: int):
         db.commit()
     flash(request, f"Planned for {day.strftime('%a %d %b')}.")
     return go(f"/planner?week={week_start(day).isoformat()}")
+
+
+# ---------------------------------------------------------------- meals: "Serve with" ideas
+
+def pairing_or_404(db, pid: int) -> Pairing:
+    p = db.get(Pairing, pid)
+    if not p:
+        raise HTTPException(404, "That idea doesn't exist any more.")
+    return p
+
+
+@app.post("/recipes/{rid}/pairings/add")
+async def pairing_add(request: Request, rid: int):
+    form = await read_form(request)
+    with db_session() as db:
+        current_user(request, db)
+        r = recipe_or_404(db, rid)
+        side = db.get(Recipe, to_int(form.get("side_id"))) if form.get("side_id") else None
+        role = str(form.get("role", "Side"))
+        if side and side.id != r.id and not any(p.side_id == side.id for p in r.pairings):
+            db.add(Pairing(recipe_id=r.id, side_id=side.id, role=role if role in ROLES else "Side"))
+            db.commit()
+    return go(f"/recipes/{rid}#serve-with")
+
+
+@app.post("/pairings/{pid}/delete")
+async def pairing_delete(request: Request, pid: int):
+    form = await read_form(request)
+    with db_session() as db:
+        current_user(request, db)
+        p = pairing_or_404(db, pid)
+        back = to_int(form.get("back")) or p.recipe_id
+        db.delete(p)
+        db.commit()
+    return go(f"/recipes/{back}#serve-with")
+
+
+@app.post("/pairings/{pid}/use")
+async def pairing_use(request: Request, pid: int):
+    """Put a "Serve with" dish into a meal: add it, or swap it for one of the meal's parts."""
+    form = await read_form(request)
+    with db_session() as db:
+        current_user(request, db)
+        p = pairing_or_404(db, pid)
+        meal = recipe_or_404(db, to_int(form.get("meal_id"), 0))
+        if meal.kind != "meal" or not p.side_id:
+            raise HTTPException(400, "Only a recipe can be added to a meal.")
+        swap = db.get(MealPart, to_int(form.get("part_id"))) if form.get("part_id") else None
+        if swap and swap.meal_id == meal.id:
+            old = swap.recipe_id
+            swap.recipe_id, swap.servings = p.side_id, None
+            if p.recipe_id == meal.id:   # the idea and the replaced dish trade places
+                p.side_id, p.title = old, ""
+            else:
+                db.add(Pairing(recipe_id=meal.id, side_id=old, role=swap.role))
+            msg = "Swapped."
+        else:
+            meal.parts.append(MealPart(recipe_id=p.side_id, role=p.role if p.role in ROLES else "Side",
+                                       position=len(meal.parts)))
+            msg = f"Added “{p.label}” to the meal."
+        db.commit()
+    flash(request, msg)
+    return go(f"/recipes/{meal.id}")
+
+
+@app.post("/recipes/{rid}/pairings/suggest")
+async def pairing_suggest(request: Request, rid: int):
+    await read_form(request)
+    with db_session() as db:
+        current_user(request, db)
+        r = recipe_or_404(db, rid)
+        key, model = ai_settings(db)
+        existing = [p.label for p in meals.serve_with(r)] + [p.recipe.title for p in r.parts if p.recipe]
+        try:
+            ideas = await run_in_threadpool(ai.suggest_pairings, key, model, meals.ai_context(r), existing)
+        except ai.AIError as e:
+            flash(request, str(e), "error")
+            return go(f"/recipes/{rid}#serve-with")
+        for i in ideas:
+            db.add(Pairing(recipe_id=r.id, title=i["title"], note=i["note"],
+                           role=i["role"] if i["role"] in ROLES else "Side", source="ai"))
+        db.commit()
+    flash(request, f"{len(ideas)} new idea{'s' if len(ideas) != 1 else ''} from the AI.")
+    return go(f"/recipes/{rid}#serve-with")
+
+
+@app.post("/pairings/{pid}/draft")
+async def pairing_draft(request: Request, pid: int):
+    """Turn a "Serve with" idea into a recipe: the AI drafts it, you check and save it."""
+    form = await read_form(request)
+    with db_session() as db:
+        user = current_user(request, db)
+        p = pairing_or_404(db, pid)
+        ctx_recipe = db.get(Recipe, to_int(form.get("meal_id"))) or p.recipe
+        key, model = ai_settings(db)
+        cookbooks = db.scalars(select(Cookbook).order_by(Cookbook.name)).all()
+        note = ""
+        draft = importer.RecipeDraft(title=p.title, description=p.note)
+        if key:
+            try:
+                draft = await run_in_threadpool(ai.draft_recipe, key, model, p.title, p.note,
+                                                meals.ai_context(ctx_recipe), ctx_recipe.servings)
+                note = f"Drafted by AI from the idea “{p.title}”. Check it, change anything, then save."
+            except ai.AIError as e:
+                note = f"The AI could not draft it ({e}). Write it yourself below."
+        else:
+            note = "Add an Anthropic API key under Settings to have the AI draft this. For now, write it yourself."
+        return render(request, "recipe_form.html", {
+            "recipe": None, "draft": draft, "cookbooks": cookbooks, "selected_cookbooks": set(),
+            "kind": "standard", "bread_spec": bread.default_spec(), "import_note": note,
+            "dishes": dish_choices(db), **meal_context(db, ctx_recipe.id, p.id)}, user=user)
 
 
 # ---------------------------------------------------------------- import
@@ -877,6 +1094,13 @@ async def planner_shopping(request: Request):
         n = 0
         for e in entries:
             r = e.recipe
+            if r.kind == "meal":
+                for c in meals.chapters(r, e.servings):
+                    for line in c.lines:
+                        if not ing.is_header(line):
+                            add_to_shopping(db, line, 1.0, f"{r.title} · {c.r.title}")
+                            n += 1
+                continue
             factor = e.servings / r.servings if e.servings and r.servings else 1.0
             for line in ing.lines(r.ingredients):
                 if not ing.is_header(line):
@@ -1058,6 +1282,10 @@ def export_json(request: Request):
                 "tags": r.tag_list, "source_url": r.source_url, "image": r.image, "rating": r.rating,
                 "favorite": r.favorite, "cookbooks": [c.name for c in r.cookbooks],
                 "kind": r.kind, "bread": bread.load(r.bread) if r.kind == "bread" else None,
+                "serve_at": r.serve_at,
+                "parts": [{"recipe_id": p.recipe_id, "role": p.role, "servings": p.servings} for p in r.parts],
+                "serve_with": [{"recipe_id": p.side_id, "title": p.label, "note": p.note, "role": p.role,
+                                "source": p.source} for p in r.pairings],
             } for r in recipes],
             "cookbooks": [{"name": b.name, "description": b.description, "color": b.color}
                           for b in db.scalars(select(Cookbook))],
@@ -1102,17 +1330,20 @@ def cook_mode(request: Request, rid: int, step: int = 0, servings: int | None = 
         r = recipe_or_404(db, rid)
         factor = servings / r.servings if servings and r.servings else 1.0
         res = None
-        if r.kind == "bread":
+        all_steps = meals.meal_steps(r) if r.kind == "meal" else r.steps
+        if r.kind == "meal":
+            lines = meals.meal_lines(r, servings)
+        elif r.kind == "bread":
             res = bread_result(r, servings, piece_weight, total)
             lines = ing.lines(bread.ingredients_text(res))
         else:
             lines = [ing.scale_line(l, factor) for l in ing.lines(r.ingredients)]
-        steps = [s for s in r.steps if not ing.is_header(s)]
+        steps = [s for s in all_steps if not ing.is_header(s)]
         step = max(0, min(step, len(steps)))
         # Section header that applies to the current step, if any.
         section = ""
         n = 0
-        for s in r.steps:
+        for s in all_steps:
             if ing.is_header(s):
                 section = ing.header_text(s)
             else:
@@ -1135,7 +1366,7 @@ def cook_mode(request: Request, rid: int, step: int = 0, servings: int | None = 
         return render(request, "cook.html", {
             "r": r, "lines": lines, "steps": steps, "step": step, "total": len(steps),
             "section": section if step else "", "servings": servings or r.servings, "q": q, "res": res,
-            "hide_nav": True, "view": view, "all_steps": r.steps, "qb": qb}, user=user)
+            "hide_nav": True, "view": view, "all_steps": all_steps, "qb": qb}, user=user)
 
 
 def kiosk_allowed(request: Request, db, token: str) -> bool:
@@ -1172,17 +1403,20 @@ def kitchen_display(request: Request, token: str = "", refresh: int = 900, days:
         # displays with room for it.
         todays = [e for e in by_day.get(today, []) if e.recipe and not e.cooked]
         todays.sort(key=lambda e: 0 if e.meal == "dinner" else 1)
-        feature, feature_lines = None, []
+        feature, feature_lines, feature_steps = None, [], []
         if todays:
             e = todays[0]
             feature = e
-            if e.recipe.kind == "bread":
+            feature_steps = meals.meal_steps(e.recipe) if e.recipe.kind == "meal" else e.recipe.steps
+            if e.recipe.kind == "meal":
+                feature_lines = meals.meal_lines(e.recipe, e.servings)
+            elif e.recipe.kind == "bread":
                 feature_lines = ing.lines(bread.ingredients_text(bread_result(e.recipe, e.servings)))
             else:
                 f = e.servings / e.recipe.servings if e.servings and e.recipe.servings else 1.0
                 feature_lines = [ing.scale_line(l, f) for l in ing.lines(e.recipe.ingredients)]
         return render(request, "kitchen.html", {
-            "feature": feature, "feature_lines": feature_lines,
+            "feature": feature, "feature_lines": feature_lines, "feature_steps": feature_steps,
             "by_day": by_day, "items": items, "last": last, "now": datetime.now(),
             "refresh": max(60, refresh) if refresh else 0, "token": token, "mode": mode,
             "signed_in": bool(request.session.get("uid"))})

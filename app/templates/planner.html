@@ -31,6 +31,9 @@
         <div class="entry {{ 'done' if e.cooked }}">
           {% if e.recipe %}<a href="/recipes/{{ e.recipe.id }}{{ '?servings=%d' % e.servings if e.servings }}">{{ e.label }}</a>{% else %}<span>{{ e.label }}</span>{% endif %}
           {% if e.servings %}<small class="muted">×{{ e.servings }}</small>{% endif %}
+          {% if e.recipe and e.recipe.kind == 'meal' and e.recipe.parts %}
+          <ul class="mealparts">{% for p in e.recipe.parts %}<li><b class="{{ 'main' if p.role == 'Main' }}">{{ p.role }}</b><a href="/recipes/{{ p.recipe_id }}">{{ p.recipe.title }}</a></li>{% endfor %}</ul>
+          {% endif %}
           <span class="entryact">
             {% if not e.cooked %}
             <form method="post" action="/planner/{{ e.id }}/cooked" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="linkbtn" title="Mark as cooked and log it in the calendar">✓ cooked</button></form>

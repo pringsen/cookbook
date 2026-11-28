@@ -156,9 +156,30 @@ const Bread = (() => {
   const applyKind = () => {
     const k = document.querySelector("input[data-kind]:checked")?.value;
     document.querySelectorAll(".kind-bread").forEach((el) => (el.hidden = k !== "bread"));
-    document.querySelectorAll(".kind-standard").forEach((el) => (el.hidden = k === "bread"));
+    document.querySelectorAll("[data-kinds]").forEach((el) => (el.hidden = !el.dataset.kinds.split(" ").includes(k)));
   };
   radios.forEach((r) => r.addEventListener("change", applyKind));
+
+  // Meal editor: add, remove and reorder dishes.
+  const rows = document.querySelector("[data-partrows]");
+  const tpl = document.querySelector("template[data-part-template]");
+  if (rows && tpl) {
+    document.querySelector("[data-add-part]")?.addEventListener("click", () => {
+      rows.appendChild(tpl.content.firstElementChild.cloneNode(true));
+      rows.lastElementChild.querySelector('select[name="part_recipe"]').focus();
+    });
+    rows.addEventListener("click", (e) => {
+      const row = e.target.closest(".partrow");
+      if (!row) return;
+      if (e.target.matches("[data-part-remove]")) row.remove();
+      if (e.target.matches("[data-part-up]") && row.previousElementSibling) rows.insertBefore(row, row.previousElementSibling);
+      if (e.target.matches("[data-part-down]") && row.nextElementSibling) rows.insertBefore(row.nextElementSibling, row);
+    });
+  }
+  // "Replace <dish>" choice after saving a new dish for a meal.
+  const repSel = document.querySelector("[data-replace-select]");
+  const repRadio = document.querySelector("input[data-replace]");
+  if (repSel && repRadio) repSel.addEventListener("change", () => { repRadio.value = repSel.value; repRadio.checked = true; });
 
   const ed = document.querySelector("[data-bread-editor]");
   if (!ed) return;

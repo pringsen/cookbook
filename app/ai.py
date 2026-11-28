@@ -63,16 +63,17 @@ def _prepare_image(data: bytes) -> tuple[str, str]:
         raise AIError(f"Could not read the image: {e}") from e
 
 
-def _call(api_key: str, model: str, content: list) -> RecipeDraft:
+def _request(api_key: str, model: str, system: str, content: list, schema: dict, max_tokens: int = 16000) -> dict:
+    """One structured-output request; returns the parsed JSON object."""
     if not api_key:
         raise AIError("No Anthropic API key configured. Add one under Settings.")
     client = anthropic.Anthropic(api_key=api_key, timeout=180, max_retries=2)
     params = dict(
         model=model,
-        max_tokens=16000,
-        system=SYSTEM,
+        max_tokens=max_tokens,
+        system=system,
         messages=[{"role": "user", "content": content}],
-        output_config={"format": {"type": "json_schema", "schema": RECIPE_SCHEMA}},
+        output_config={"format": {"type": "json_schema", "schema": schema}},
     )
     try:
         try:
@@ -99,13 +100,17 @@ def _call(api_key: str, model: str, content: list) -> RecipeDraft:
     if response.stop_reason == "refusal":
         raise AIError("The AI declined to process this input.")
     if response.stop_reason == "max_tokens":
-        raise AIError("The recipe was too long for one request.")
+        raise AIError("The answer was too long for one request.")
     text = "".join(b.text for b in response.content if b.type == "text")
     try:
-        data = json.loads(text)
+        return json.loads(text)
     except json.JSONDecodeError as e:
         log.warning("Bad AI JSON: %s", text[:500])
         raise AIError("The AI returned an unreadable answer. Please try again.") from e
+
+
+def _call(api_key: str, model: str, content: list, system: str = SYSTEM) -> RecipeDraft:
+    data = _request(api_key, model, system, content, RECIPE_SCHEMA)
     if not data.get("found"):
         raise AIError("No recipe could be found in the input.")
     return RecipeDraft(
@@ -140,4 +145,60 @@ def extract_from_text(api_key: str, model: str, text: str, url: str = "") -> Rec
         f"Extract the recipe from this web page text (source: {url}).\n\n<page>\n{text}\n</page>")}]
     d = _call(api_key, model, content)
     d.source_url = url
+    return d
+
+
+# ---------------------------------------------------------------- "Serve with" ideas for meals
+
+IDEAS_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["ideas"],
+    "properties": {"ideas": {"type": "array", "items": {
+        "type": "object", "additionalProperties": False, "required": ["title", "note", "role"],
+        "properties": {
+            "title": {"type": "string", "description": "dish name, short"},
+            "note": {"type": "string", "description": "one short sentence: why it fits"},
+            "role": {"type": "string", "enum": ["Side", "Starter", "Sauce", "Salad", "Bread", "Dessert", "Drink"]},
+        }}}},
+}
+
+IDEAS_SYSTEM = (
+    "You are a thoughtful home cook helping plan a meal in a personal cookbook app. Suggest dishes that "
+    "would go well with the given dish or meal: balance richness, texture and colour, and prefer dishes "
+    "that share oven temperature or can be made ahead. Write in the language of the dish names. "
+    "Do not repeat dishes that are already part of the meal or listed as existing ideas."
+)
+
+DRAFT_SYSTEM = (
+    "You write complete, reliable home-cooking recipes for a personal cookbook app, in the language of the "
+    "dish name. Rules:\n"
+    "- ingredients: one entry per ingredient, formatted 'quantity unit name, preparation' "
+    "(e.g. '800 g carrots, halved'). Metric units.\n"
+    "- instructions: one entry per step, without step numbers; give temperatures in °C and times.\n"
+    "- servings / times: numbers; times in minutes.\n"
+    "- notes: one short tip on timing it with the rest of the meal, if useful.\n"
+    "- tags: up to 5 short tags.\n"
+    "- Always set found to true."
+)
+
+
+def suggest_pairings(api_key: str, model: str, context: str, existing: list[str], n: int = 3) -> list[dict]:
+    text = f"{context}\n\nAlready listed (do not repeat): {', '.join(existing) or 'nothing'}.\n" \
+           f"Suggest {n} dishes to serve with it."
+    data = _request(api_key, model, IDEAS_SYSTEM, [{"type": "text", "text": text}], IDEAS_SCHEMA, max_tokens=2000)
+    out = []
+    for i in data.get("ideas", [])[:n]:
+        title = str(i.get("title", "")).strip()
+        if title:
+            out.append({"title": title[:300], "note": str(i.get("note", "")).strip()[:500],
+                        "role": i.get("role") or "Side"})
+    return out
+
+
+def draft_recipe(api_key: str, model: str, title: str, note: str, context: str, servings: int | None) -> RecipeDraft:
+    text = (f"Write a recipe for “{title}”" + (f" ({note})" if note else "") + f" to serve with this: {context}"
+            + (f"\nMake it for {servings} servings." if servings else ""))
+    d = _call(api_key, model, [{"type": "text", "text": text}], system=DRAFT_SYSTEM)
+    d.title = d.title or title
     return d
