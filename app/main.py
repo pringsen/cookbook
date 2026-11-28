@@ -17,11 +17,12 @@ from sqlalchemy import func, or_, select
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import ai, bread, config, importer, meals
+from . import ai, bread, config, importer, kitchen, meals
 from . import ingredients as ing
 from .auth import hash_password, verify_password
 from .db import (
-    ROLES, CookLog, Cookbook, MealPart, MealPlan, Pairing, Recipe, SessionLocal, ShoppingItem, User,
+    ROLES, CookLog, Cookbook, MealPart, MealPlan, Pairing, Recipe, RecipeReview, RecipeVersion, SessionLocal,
+    ShoppingItem, Twist, User,
     get_setting, init_db, set_setting,
 )
 
@@ -70,6 +71,8 @@ templates.env.globals["amount"] = ing.display_amount
 templates.env.filters["grams"] = bread.g
 templates.env.globals["ROLES"] = ROLES
 templates.env.globals["meal_minutes"] = meals.meal_minutes
+templates.env.globals["IMPACT"] = kitchen.IMPACT_LABEL
+templates.env.globals["twist_change_label"] = kitchen.twist_change_label
 
 
 class Redirect(Exception):
@@ -496,12 +499,16 @@ def recipe_view(request: Request, rid: int, servings: int | None = None, piece_w
                 factor = servings / r.servings
             lines = [ing.scale_line(l, factor) for l in ing.lines(r.ingredients)]
         cookbooks = db.scalars(select(Cookbook).order_by(Cookbook.name)).all()
+        review = kitchen.review_data(latest_review(db, r), r)
         return render(request, "recipe.html", {
             "r": r, "lines": lines, "servings": servings or r.servings, "factor": factor, "res": res,
             "piece_weight": piece_weight, "total": total,
             "cookbooks": cookbooks, "logs": r.logs[:10], "times_cooked": len(r.logs),
             "meals": MEALS, "ideas": meals.serve_with(r), "dishes": dish_choices(db, r.id),
-            "in_meals": in_meals(db, r), "ai_ready": bool(ai_settings(db)[0])}, user=user)
+            "in_meals": in_meals(db, r), "ai_ready": bool(ai_settings(db)[0]),
+            "review": review, "notes_at": kitchen.notes_at(review),
+            "marks": kitchen.marks(review, r, scaled=factor != 1),
+            "twists": recipe_twists(db, r), "versions": recipe_versions(db, r)}, user=user)
 
 
 def in_meals(db, r: Recipe) -> list[Recipe]:
@@ -540,8 +547,13 @@ async def recipe_update(request: Request, rid: int):
     with db_session() as db:
         current_user(request, db)
         r = recipe_or_404(db, rid)
+        before, old_basis = kitchen.snapshot(r, "Before editing"), kitchen.basis(r)
         apply_form(db, r, form)
         await apply_image(r, form)
+        if kitchen.content_key(r) != tuple(getattr(before, f) for f in kitchen.VERSION_FIELDS):
+            db.add(before)
+        if r.kind != "meal" and kitchen.basis(r) != old_basis:
+            drop_stale_suggestions(db, r)
         db.commit()
         flash(request, "Changes saved.")
         return go(f"/recipes/{r.id}")
@@ -759,6 +771,286 @@ async def pairing_draft(request: Request, pid: int):
             "recipe": None, "draft": draft, "cookbooks": cookbooks, "selected_cookbooks": set(),
             "kind": "standard", "bread_spec": bread.default_spec(), "import_note": note,
             "dishes": dish_choices(db), **meal_context(db, ctx_recipe.id, p.id)}, user=user)
+
+
+# ---------------------------------------------------------------- Kitchen review, twists, history
+
+def latest_review(db, r: Recipe) -> RecipeReview | None:
+    return db.scalar(select(RecipeReview).where(RecipeReview.recipe_id == r.id).order_by(RecipeReview.id.desc()))
+
+
+def recipe_twists(db, r: Recipe) -> list[Twist]:
+    """Twists to show: saved ones always, unsaved ideas only if made for the current lines."""
+    ts = db.scalars(select(Twist).where(Twist.recipe_id == r.id).order_by(Twist.id)).all()
+    b = kitchen.basis(r) if r.kind != "meal" else ""
+    return [t for t in ts if t.variation_id or t.basis == b]
+
+
+def recipe_versions(db, r: Recipe) -> list[RecipeVersion]:
+    return list(db.scalars(select(RecipeVersion).where(RecipeVersion.recipe_id == r.id)
+                           .order_by(RecipeVersion.id.desc()).limit(20)))
+
+
+def drop_stale_suggestions(db, r: Recipe) -> None:
+    """The lines changed: review notes and unsaved twists no longer line up, so remove them."""
+    for rv in db.scalars(select(RecipeReview).where(RecipeReview.recipe_id == r.id)):
+        db.delete(rv)
+    for t in db.scalars(select(Twist).where(Twist.recipe_id == r.id, Twist.variation_id.is_(None))):
+        db.delete(t)
+
+
+def suggestible(r: Recipe) -> None:
+    if r.kind == "meal":
+        raise HTTPException(400, "Review and twists work on single recipes. Open one of the meal's dishes.")
+
+
+def make_variation(db, r: Recipe, user, title: str, description: str, ingredients: list[str], steps: list[str],
+                   minutes_delta: int = 0, note: str = "") -> Recipe:
+    v = Recipe(title=title[:300] or r.title, description=description, servings=r.servings,
+               prep_minutes=r.prep_minutes, cook_minutes=r.cook_minutes, notes=r.notes, tags=r.tags,
+               kind=r.kind, bread=r.bread, created_by_id=user.id, variation_of_id=r.id)
+    if minutes_delta:
+        if v.cook_minutes is not None or v.prep_minutes is None:
+            v.cook_minutes = max(0, (v.cook_minutes or 0) + minutes_delta)
+        else:
+            v.prep_minutes = max(0, v.prep_minutes + minutes_delta)
+    if note:
+        v.notes = (v.notes + "\n\n" if v.notes else "") + note
+    kitchen.set_lines(v, ingredients, steps)
+    if r.kind == "bread":
+        v.ingredients = r.ingredients
+    v.cookbooks = list(r.cookbooks)
+    db.add(v)
+    db.flush()
+    return v
+
+
+@app.post("/recipes/{rid}/review")
+async def review_start(request: Request, rid: int):
+    await read_form(request)
+    with db_session() as db:
+        current_user(request, db)
+        r = recipe_or_404(db, rid)
+        suggestible(r)
+        key, model = ai_settings(db)
+        try:
+            data = await run_in_threadpool(ai.review_recipe, key, model, kitchen.ai_text(r))
+        except ai.AIError as e:
+            flash(request, str(e), "error")
+            return go(f"/recipes/{rid}")
+        for old in db.scalars(select(RecipeReview).where(RecipeReview.recipe_id == r.id)):
+            db.delete(old)
+        db.add(RecipeReview(recipe_id=r.id, data=json.dumps(kitchen.store_review(r, data), ensure_ascii=False),
+                            basis=kitchen.basis(r)))
+        db.commit()
+    return go(f"/recipes/{rid}#review")
+
+
+@app.post("/recipes/{rid}/review/clear")
+async def review_clear(request: Request, rid: int):
+    await read_form(request)
+    with db_session() as db:
+        current_user(request, db)
+        r = recipe_or_404(db, rid)
+        for old in db.scalars(select(RecipeReview).where(RecipeReview.recipe_id == r.id)):
+            db.delete(old)
+        db.commit()
+    return go(f"/recipes/{rid}")
+
+
+def review_selection(request: Request, db, r: Recipe, ids) -> tuple[dict, list[int]]:
+    review = kitchen.review_data(latest_review(db, r), r)
+    if not review:
+        flash(request, "There is no current review for this recipe. Ask for a new one.", "error")
+        raise Redirect(f"/recipes/{r.id}")
+    wanted = {to_int(i) for i in ids}
+    chosen = [n["id"] for n in review["notes"] if n["id"] in wanted]
+    return review, chosen
+
+
+@app.get("/recipes/{rid}/review/preview", response_class=HTMLResponse)
+def review_preview(request: Request, rid: int):
+    with db_session() as db:
+        user = current_user(request, db)
+        r = recipe_or_404(db, rid)
+        review, chosen = review_selection(request, db, r, request.query_params.getlist("note"))
+        if not chosen:
+            flash(request, "Include at least one note to preview.", "error")
+            return go(f"/recipes/{rid}#review")
+        edits = kitchen.selected_edits(review, chosen)
+        left, right, _, _ = kitchen.compare(r, edits)
+        notes = [n for n in review["notes"] if n["id"] in chosen]
+        return render(request, "compare.html", {
+            "r": r, "left": left, "right": right, "mode": "review", "chosen": chosen, "notes": notes,
+            "kicker": f"✦ Kitchen review · {len(chosen)} change{'s' if len(chosen) != 1 else ''}",
+            "heading": r.title, "left_label": "Your recipe", "right_label": "✦ Improved",
+            "back": f"/recipes/{r.id}#review", "back_label": "Back to the notes"}, user=user)
+
+
+@app.post("/recipes/{rid}/review/apply")
+async def review_apply(request: Request, rid: int):
+    form = await read_form(request)
+    with db_session() as db:
+        user = current_user(request, db)
+        r = recipe_or_404(db, rid)
+        review, chosen = review_selection(request, db, r, form.getlist("note"))
+        if not chosen:
+            return go(f"/recipes/{rid}#review")
+        _, _, new_ings, new_steps = kitchen.compare(r, kitchen.selected_edits(review, chosen))
+        titles = "; ".join(n["title"] for n in review["notes"] if n["id"] in chosen)
+        if form.get("mode") == "copy":
+            v = make_variation(db, r, user, f"{r.title} (improved)", r.description, new_ings, new_steps,
+                               note=f"Kitchen review changes: {titles}")
+            db.commit()
+            flash(request, f"Saved as “{v.title}”. Your original is unchanged.")
+            return go(f"/recipes/{v.id}")
+        db.add(kitchen.snapshot(r, f"Before kitchen review: {titles}"))
+        kitchen.set_lines(r, new_ings, new_steps)
+        drop_stale_suggestions(db, r)
+        db.commit()
+    flash(request, "Recipe updated. The old version is under History, if you want it back.")
+    return go(f"/recipes/{rid}")
+
+
+@app.post("/recipes/{rid}/twists")
+async def twists_suggest(request: Request, rid: int):
+    form = await read_form(request)
+    with db_session() as db:
+        current_user(request, db)
+        r = recipe_or_404(db, rid)
+        suggestible(r)
+        key, model = ai_settings(db)
+        steer = str(form.get("steer", "")).strip()[:300]
+        existing = [t.title for t in recipe_twists(db, r)] + [v.title for v in r.variations]
+        try:
+            raw = await run_in_threadpool(ai.suggest_twists, key, model, kitchen.ai_text(r), existing, steer)
+        except ai.AIError as e:
+            flash(request, str(e), "error")
+            return go(f"/recipes/{rid}#twists")
+        b, added = kitchen.basis(r), 0
+        for t in raw:
+            edits = kitchen.clean_edits(t.get("edits"), r)
+            title = str(t.get("title", "")).strip()
+            if not edits or not title:
+                continue
+            try:
+                delta = int(t.get("minutes_delta") or 0)
+            except (TypeError, ValueError):
+                delta = 0
+            db.add(Twist(recipe_id=r.id, title=title[:300], angle=str(t.get("angle", "")).strip()[:120],
+                         summary=str(t.get("summary", "")).strip()[:600], minutes_delta=max(-600, min(600, delta)),
+                         edits=json.dumps(edits, ensure_ascii=False), basis=b))
+            added += 1
+        db.commit()
+    if not added:
+        flash(request, "The AI had no usable twist this time. Try again or steer it.", "error")
+    return go(f"/recipes/{rid}#twists")
+
+
+def twist_or_404(db, tid: int) -> Twist:
+    t = db.get(Twist, tid)
+    if not t:
+        raise HTTPException(404, "That twist doesn't exist any more.")
+    return t
+
+
+@app.get("/twists/{tid}", response_class=HTMLResponse)
+def twist_preview(request: Request, tid: int):
+    with db_session() as db:
+        user = current_user(request, db)
+        t = twist_or_404(db, tid)
+        if t.variation_id:
+            return go(f"/recipes/{t.variation_id}")
+        r = t.recipe
+        if not kitchen.twist_valid(t):
+            flash(request, "The recipe changed since this twist was suggested. Ask for new twists.", "error")
+            return go(f"/recipes/{r.id}#twists")
+        left, right, _, _ = kitchen.compare(r, kitchen.twist_edits(t))
+        kick = "✦ Twist" + (f" · {t.angle}" if t.angle else "")
+        if t.minutes_delta:
+            kick += f" · {'+' if t.minutes_delta > 0 else '−'}{abs(t.minutes_delta)} min"
+        return render(request, "compare.html", {
+            "r": r, "t": t, "left": left, "right": right, "mode": "twist", "kicker": kick, "heading": t.title,
+            "summary": t.summary, "left_label": f"{r.title} · your recipe", "right_label": "✦ With the twist",
+            "back": f"/recipes/{r.id}#twists", "back_label": "Back to the twists"}, user=user)
+
+
+@app.post("/twists/{tid}/save")
+async def twist_save(request: Request, tid: int):
+    await read_form(request)
+    with db_session() as db:
+        user = current_user(request, db)
+        t = twist_or_404(db, tid)
+        if t.variation_id:
+            return go(f"/recipes/{t.variation_id}")
+        r = t.recipe
+        if not kitchen.twist_valid(t):
+            raise HTTPException(409, "The recipe changed since this twist was suggested.")
+        _, _, new_ings, new_steps = kitchen.compare(r, kitchen.twist_edits(t))
+        v = make_variation(db, r, user, t.title, t.summary or r.description, new_ings, new_steps,
+                           t.minutes_delta, note=f"A twist on “{r.title}”: {t.summary}".strip())
+        t.variation_id = v.id
+        db.commit()
+        flash(request, f"Saved “{v.title}” as a variation of “{r.title}”.")
+        return go(f"/recipes/{v.id}")
+
+
+@app.post("/twists/{tid}/apply")
+async def twist_apply(request: Request, tid: int):
+    await read_form(request)
+    with db_session() as db:
+        current_user(request, db)
+        t = twist_or_404(db, tid)
+        r = t.recipe
+        if t.variation_id or not kitchen.twist_valid(t):
+            raise HTTPException(409, "This twist can't be applied any more.")
+        _, _, new_ings, new_steps = kitchen.compare(r, kitchen.twist_edits(t))
+        db.add(kitchen.snapshot(r, f"Before the twist “{t.title}”"))
+        kitchen.set_lines(r, new_ings, new_steps)
+        if t.minutes_delta:
+            if r.cook_minutes is not None or r.prep_minutes is None:
+                r.cook_minutes = max(0, (r.cook_minutes or 0) + t.minutes_delta)
+            else:
+                r.prep_minutes = max(0, r.prep_minutes + t.minutes_delta)
+        db.delete(t)
+        drop_stale_suggestions(db, r)
+        db.commit()
+        rid = r.id
+    flash(request, "Twist applied. The old version is under History, if you want it back.")
+    return go(f"/recipes/{rid}")
+
+
+@app.post("/twists/{tid}/delete")
+async def twist_delete(request: Request, tid: int):
+    await read_form(request)
+    with db_session() as db:
+        current_user(request, db)
+        t = twist_or_404(db, tid)
+        rid = t.recipe_id
+        db.delete(t)
+        db.commit()
+    return go(f"/recipes/{rid}#twists")
+
+
+@app.post("/versions/{vid}/restore")
+async def version_restore(request: Request, vid: int):
+    await read_form(request)
+    with db_session() as db:
+        current_user(request, db)
+        ver = db.get(RecipeVersion, vid)
+        if not ver:
+            raise HTTPException(404, "That version doesn't exist any more.")
+        r = recipe_or_404(db, ver.recipe_id)
+        old_basis = kitchen.basis(r)
+        db.add(kitchen.snapshot(r, "Before restoring an older version"))
+        for f in kitchen.VERSION_FIELDS:
+            setattr(r, f, getattr(ver, f))
+        if kitchen.basis(r) != old_basis:
+            drop_stale_suggestions(db, r)
+        db.commit()
+        rid = r.id
+    flash(request, "Restored. The version you replaced is in History too.")
+    return go(f"/recipes/{rid}")
 
 
 # ---------------------------------------------------------------- import
@@ -1282,7 +1574,7 @@ def export_json(request: Request):
                 "tags": r.tag_list, "source_url": r.source_url, "image": r.image, "rating": r.rating,
                 "favorite": r.favorite, "cookbooks": [c.name for c in r.cookbooks],
                 "kind": r.kind, "bread": bread.load(r.bread) if r.kind == "bread" else None,
-                "serve_at": r.serve_at,
+                "serve_at": r.serve_at, "variation_of": r.variation_of_id,
                 "parts": [{"recipe_id": p.recipe_id, "role": p.role, "servings": p.servings} for p in r.parts],
                 "serve_with": [{"recipe_id": p.side_id, "title": p.label, "note": p.note, "role": p.role,
                                 "source": p.source} for p in r.pairings],

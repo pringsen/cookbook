@@ -72,6 +72,9 @@ class Recipe(Base):
     bread: Mapped[str] = mapped_column(Text, default="", server_default="")  # JSON spec, see bread.py
     # Meals only: usual serving time "HH:MM", the start of the game plan.
     serve_at: Mapped[str] = mapped_column(String(5), default="", server_default="")
+    # A variation (saved twist or improved copy) points back to the recipe it came from.
+    variation_of_id: Mapped[int | None] = mapped_column(
+        ForeignKey("recipes.id", ondelete="SET NULL"), nullable=True, index=True)
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
@@ -85,6 +88,11 @@ class Recipe(Base):
     pairings: Mapped[list["Pairing"]] = relationship(
         foreign_keys="Pairing.recipe_id", back_populates="recipe", order_by="Pairing.id",
         cascade="all, delete-orphan")
+
+    variation_of: Mapped["Recipe | None"] = relationship(
+        remote_side="Recipe.id", foreign_keys=[variation_of_id], back_populates="variations")
+    variations: Mapped[list["Recipe"]] = relationship(
+        foreign_keys=[variation_of_id], back_populates="variation_of", order_by="Recipe.title")
 
     @property
     def tag_list(self) -> list[str]:
@@ -142,6 +150,54 @@ class Pairing(Base):
     def is_idea(self) -> bool:
         """An AI idea that has not been turned into a recipe yet (shown faded)."""
         return self.side_id is None
+
+
+class RecipeReview(Base):
+    """The latest AI review of a recipe ("Kitchen review"). data is JSON, see kitchen.py; basis is a hash of the
+    ingredients and steps it was made for, so a review of an older version is never applied."""
+    __tablename__ = "recipe_reviews"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    recipe_id: Mapped[int] = mapped_column(ForeignKey("recipes.id", ondelete="CASCADE"), index=True)
+    data: Mapped[str] = mapped_column(Text, default="{}")
+    basis: Mapped[str] = mapped_column(String(40), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
+class Twist(Base):
+    """An AI idea for giving a recipe a twist: a few line edits on top of the recipe. Saving it as a variation
+    creates a new recipe (variation_id); until then it is shown faded below the recipe."""
+    __tablename__ = "twists"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    recipe_id: Mapped[int] = mapped_column(ForeignKey("recipes.id", ondelete="CASCADE"), index=True)
+    title: Mapped[str] = mapped_column(String(300), default="")
+    angle: Mapped[str] = mapped_column(String(120), default="")      # e.g. "Smoky · pantry"
+    summary: Mapped[str] = mapped_column(Text, default="")
+    minutes_delta: Mapped[int] = mapped_column(Integer, default=0)
+    edits: Mapped[str] = mapped_column(Text, default="[]")            # JSON list, see kitchen.py
+    basis: Mapped[str] = mapped_column(String(40), default="")
+    variation_id: Mapped[int | None] = mapped_column(ForeignKey("recipes.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+    recipe: Mapped["Recipe"] = relationship(foreign_keys=[recipe_id])
+    variation: Mapped["Recipe | None"] = relationship(foreign_keys=[variation_id])
+
+
+class RecipeVersion(Base):
+    """A recipe's content before a change (edit form, applied review or twist), for History / restore."""
+    __tablename__ = "recipe_versions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    recipe_id: Mapped[int] = mapped_column(ForeignKey("recipes.id", ondelete="CASCADE"), index=True)
+    reason: Mapped[str] = mapped_column(String(200), default="")
+    title: Mapped[str] = mapped_column(String(300), default="")
+    description: Mapped[str] = mapped_column(Text, default="")
+    servings: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    prep_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    cook_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    ingredients: Mapped[str] = mapped_column(Text, default="")
+    instructions: Mapped[str] = mapped_column(Text, default="")
+    notes: Mapped[str] = mapped_column(Text, default="")
+    bread: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
 
 class Cookbook(Base):
@@ -213,6 +269,7 @@ NEW_COLUMNS = {
         "kind": "VARCHAR(20) NOT NULL DEFAULT 'standard'",
         "bread": "TEXT NOT NULL DEFAULT ''",
         "serve_at": "VARCHAR(5) NOT NULL DEFAULT ''",
+        "variation_of_id": "INTEGER REFERENCES recipes(id) ON DELETE SET NULL",
     },
 }
 

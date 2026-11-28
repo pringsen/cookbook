@@ -284,3 +284,33 @@ document.querySelectorAll("[data-js-hide]").forEach((b) => (b.hidden = true));
     f.addEventListener("submit", (e) => { e.preventDefault(); clearTimeout(timer); run(); });
   });
 })();
+
+// Kitchen review: count the included notes on the Preview button, and hide/show the notes.
+(function () {
+  const btn = document.querySelector("[data-review-preview]");
+  if (btn) {
+    const boxes = [...document.querySelectorAll('input[form="reviewform"]')];
+    const update = () => {
+      const n = boxes.filter((b) => b.checked).length;
+      btn.textContent = n ? `Preview ${n} change${n === 1 ? "" : "s"} →` : "Include a note to preview";
+      btn.disabled = !n;
+    };
+    boxes.forEach((b) => b.addEventListener("change", update));
+    // the live servings swap replaces the ingredient notes; keep counting the new ones
+    document.addEventListener("change", (e) => {
+      if (e.target.matches('input[form="reviewform"]') && !boxes.includes(e.target)) {
+        boxes.splice(0, boxes.length, ...document.querySelectorAll('input[form="reviewform"]'));
+        update();
+      }
+    });
+    update();
+  }
+  const tog = document.querySelector("[data-toggle-notes]");
+  if (tog) {
+    tog.hidden = false;
+    tog.addEventListener("click", () => {
+      const hidden = document.body.classList.toggle("notes-hidden");
+      tog.textContent = hidden ? "Show notes" : "Hide notes";
+    });
+  }
+})();

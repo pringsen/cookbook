@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}{{ heading }} · preview{% endblock %}
+{% macro segs(row) %}{% for k, t in row %}{% if k %}<span class="{{ k }}">{{ t }}</span>{% else %}{{ t }}{% endif %}{% endfor %}{% endmacro %}
+{% macro column(side) %}
+  <ul class="cmpings">
+    {% for row, why, head in side.ings %}<li class="{{ 'inghead' if head }}">{{ segs(row) }}{% if why %}<span class="why">{{ why }}</span>{% endif %}</li>{% endfor %}
+  </ul>
+  <ol class="cmpsteps">
+    {% for row, why, head in side.steps %}<li class="{{ 'stephead' if head }}">{{ segs(row) }}{% if why %}<span class="why">{{ why }}</span>{% endif %}</li>{% endfor %}
+  </ol>
+{% endmacro %}
+{% block content %}
+<article class="compare">
+  <p class="muted small back"><a href="{{ back }}">← {{ back_label }}</a></p>
+  <div class="cmphead">
+    <div>
+      <p class="cmpkicker">{{ kicker }}</p>
+      <h1>{{ heading }}</h1>
+      {% if summary %}<p class="lead">{{ summary }}</p>{% endif %}
+    </div>
+    <div class="cmpacts noprint">
+      {% if mode == 'review' %}
+      <form method="post" action="/recipes/{{ r.id }}/review/apply" class="cmpform">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        {% for n in chosen %}<input type="hidden" name="note" value="{{ n }}">{% endfor %}
+        <a class="btn" href="{{ back }}">Cancel</a>
+        <button class="btn" name="mode" value="copy">Save as a copy</button>
+        <button class="btn primary" name="mode" value="update">Update my recipe</button>
+      </form>
+      {% else %}
+      <form method="post" action="/twists/{{ t.id }}/delete" class="inline">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn">Discard</button></form>
+      <form method="post" action="/twists/{{ t.id }}/apply" class="inline">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn">Apply to my recipe</button></form>
+      <form method="post" action="/twists/{{ t.id }}/save" class="inline">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn primary">Save as a variation</button></form>
+      {% endif %}
+    </div>
+  </div>
+  <div class="cmp">
+    <div><h3>{{ left_label }}</h3>{{ column(left) }}</div>
+    <div><h3 class="acc">{{ right_label }}</h3>{{ column(right) }}</div>
+  </div>
+  <p class="muted small cmpfoot">
+    {% if mode == 'review' %}
+      “Update my recipe” keeps the old version under Earlier versions, one click to restore. “Save as a copy” creates
+      “{{ r.title }} (improved)” and leaves this one as it is.
+    {% else %}
+      {% if t.minutes_delta %}Time {{ 'goes up' if t.minutes_delta > 0 else 'goes down' }} by about {{ t.minutes_delta|abs }} minutes. {% endif %}
+      “Save as a variation” creates its own recipe, linked to this one. “Apply to my recipe” changes this one and keeps
+      the old version under Earlier versions.
+    {% endif %}
+  </p>
+</article>
+{% endblock %}
