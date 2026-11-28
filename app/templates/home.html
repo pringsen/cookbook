@@ -15,7 +15,7 @@
     {% for e in plan %}
     <li class="{{ 'done' if e.cooked }}"><span class="day">{{ 'Today' if e.day == today else e.day.strftime('%a %d') }}</span>
       <span class="meal">{{ e.meal }}</span>
-      {% if e.recipe %}<a href="/recipes/{{ e.recipe.id }}">{{ e.label }}</a>{% else %}{{ e.label }}{% endif %}</li>
+      {% if e.recipe %}<a href="/recipes/{{ e.recipe.id }}">{{ e.label }}</a>{% if e.recipe.kind == 'meal' and e.recipe.parts %} <small class="muted">{{ e.recipe.parts|map(attribute='recipe.title')|join(' · ') }}</small>{% endif %}{% else %}{{ e.label }}{% endif %}</li>
     {% endfor %}
   </ul>
   {% else %}

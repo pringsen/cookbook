@@ -755,3 +755,128 @@ table.bread.small { max-width: 420px; }
 .mode-epaper .ktodaybody { column-rule: 2px solid #000; }
 @media (max-width: 700px), (max-height: 700px) { .ktoday { display: none; } }
 .mode-epaper .kitchen { max-width: none; padding-left: 2rem; padding-right: 2rem; }
+
+/* =====================================================================
+   MEALS: a meal is made of dishes (parts) with roles. The page combines a menu card,
+   "Serve with" ideas, a game plan worked out from the serving time, and one chapter per dish.
+   ===================================================================== */
+.role { font: 600 .66rem var(--sans); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+.role.main { color: var(--accent); }
+.mealtag { font: 600 .66rem var(--sans) !important; letter-spacing: .12em !important; text-transform: uppercase; color: var(--accent); }
+select.auto { width: auto; display: inline-block; margin-left: .35rem; padding: .25rem .5rem; }
+
+.jump { position: sticky; top: 3.4rem; z-index: 5; background: var(--bg); display: flex; justify-content: center; flex-wrap: wrap;
+  border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); margin: 0 0 3rem; }
+.jump a { font: 500 .7rem var(--sans); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); padding: .75rem 1.1rem; border-right: 1px solid var(--line); }
+.jump a:last-child { border-right: 0; }
+.jump a:hover { color: var(--text); text-decoration: none; }
+.jump a i { font-style: normal; color: var(--accent); margin-right: .4rem; }
+
+.menucard { max-width: 640px; margin: 0 auto 3.5rem; border-top: 2px solid var(--text); border-bottom: 1px solid var(--line); padding: 1.4rem 0 .4rem; }
+.menucard > .kicker { text-align: center; font-style: italic; margin-bottom: .4rem; }
+.menucard .course { display: grid; grid-template-columns: 86px 1fr auto; gap: 1.1rem; align-items: center; padding: 1rem 0 1.1rem;
+  border-bottom: 1px solid var(--line); color: var(--text); }
+.menucard .course:last-child { border-bottom: 0; }
+.menucard .course:hover { text-decoration: none; }
+.menucard .course:hover strong { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.menucard img, .menucard .noimg { width: 86px; height: 68px; object-fit: cover; border-radius: 2px; display: flex; align-items: center; justify-content: center;
+  background: var(--surface2); font: italic 400 2rem var(--serif); color: var(--muted); }
+.menucard .cbody { display: flex; flex-direction: column; gap: .1rem; }
+.menucard strong { font: 500 1.45rem/1.2 var(--serif); }
+.menucard em { color: var(--muted); font-size: 1rem; }
+.menucard .cmeta { font: 500 .68rem/1.8 var(--sans); letter-spacing: .09em; text-transform: uppercase; color: var(--muted); text-align: right; }
+.menucard .goto { color: var(--accent); }
+
+.servewith { border-top: 2px solid var(--text); padding-top: 1rem; margin-top: 1rem; }
+.servewith .sechead { border: 0; padding: 0; margin-bottom: .9rem; }
+.servewith h2, .gameplan h2, .together h2 { font: 600 1.1rem var(--sans); text-transform: uppercase; letter-spacing: .1em; }
+.ideagrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 1.8rem 1.5rem; }
+.idea { position: relative; display: flex; flex-direction: column; gap: .2rem; }
+.idea .ideaimg { display: flex; align-items: center; justify-content: center; aspect-ratio: 5/4; background: var(--surface2); border-radius: 2px; overflow: hidden; margin-bottom: .45rem; }
+.idea .ideaimg img { width: 100%; height: 100%; object-fit: cover; }
+.idea .ideaimg span { font: italic 400 2.6rem var(--serif); color: var(--muted); }
+.idea strong { font: 500 1.12rem/1.25 var(--serif); }
+.idea strong a { color: var(--text); }
+.idea em { color: var(--muted); font-size: .95rem; line-height: 1.4; }
+.idea .ideaacts { display: flex; gap: .4rem; margin-top: .45rem; align-items: center; }
+.idea .ideaacts select { font-size: .8rem; padding: .3rem .4rem; min-width: 0; flex: 1; }
+.idea .ideax { position: absolute; top: .3rem; right: .3rem; }
+.idea .ideax .linkbtn { background: var(--bg); border-radius: 999px; width: 1.6rem; height: 1.6rem; line-height: 1; }
+.idea .badge { position: absolute; top: .45rem; left: .45rem; font: 600 .6rem var(--sans); letter-spacing: .1em; background: var(--bg); padding: .2rem .45rem; border-radius: 2px; }
+.idea.ai { opacity: .55; transition: opacity .15s; }
+.idea.ai:hover, .idea.ai:focus-within { opacity: 1; }
+.idea.ai .ideaimg { background: none; border: 1px dashed var(--muted); }
+.ideamore { display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; margin-top: 1.4rem; }
+.ideamore .addpair { margin-top: .6rem; align-items: center; }
+.ideamore .addpair select { width: auto; }
+.inline-details { display: inline-block; }
+.inline-details > summary { list-style: none; }
+.inline-details > summary::-webkit-details-marker { display: none; }
+.inmeals { margin: 2rem 0 0; }
+
+.gameplan { border-top: 2px solid var(--text); padding-top: 1rem; margin-top: 3.5rem; }
+.gameplan .sechead { border: 0; padding: 0; margin-bottom: .3rem; }
+.serveat label { flex-direction: row; align-items: center; gap: .6rem; font-size: .85rem; }
+.serveat input { width: 8rem; }
+.timeline { list-style: none; margin: .6rem 0 1rem; padding: 0; }
+.timeline li { display: grid; grid-template-columns: 5rem 12rem 1fr; gap: 1rem; padding: .65rem 0; border-bottom: 1px solid var(--line); align-items: baseline; font-size: 1.05rem; }
+.timeline .t { font: 600 .9rem var(--sans); color: var(--accent); font-variant-numeric: tabular-nums; }
+.timeline .t small { display: block; font-weight: 400; color: var(--muted); font-size: .72rem; }
+.timeline .who { font: 500 .68rem var(--sans); letter-spacing: .09em; text-transform: uppercase; color: var(--muted); }
+.timeline li.serve { border-bottom: 2px solid var(--text); font-weight: 600; }
+
+.servingsbar { display: flex; justify-content: flex-end; margin: 2.5rem 0 1rem; }
+.servingsbar .scaler { display: flex; gap: .6rem; align-items: center; }
+.servingsbar label { flex-direction: row; align-items: center; gap: .6rem; font-size: .85rem; }
+.servingsbar input { width: 5rem; }
+
+.chapter { margin: 0 0 4rem; }
+.chap-head { display: grid; grid-template-columns: auto 1fr auto; gap: 1.2rem; align-items: end; border-bottom: 2px solid var(--text); padding-bottom: .7rem; margin-bottom: 1.6rem; }
+.chap-num { font: 400 3.2rem/.85 var(--serif); color: var(--accent); }
+.chap-head h2 { font-size: 2rem; margin: .1rem 0 0; }
+.chap-head h2 a { color: var(--text); }
+.chap-head .meta { margin: 0; gap: 0 1rem; display: flex; list-style: none; padding: 0; color: var(--muted); }
+.chapter .ingredients, .chapter .steps { border-top: 0; padding-top: 0; }
+.chapter .ingredients h2, .chapter .steps h2 { font-size: .78rem; color: var(--muted); }
+.together { border: 1px solid var(--line); background: var(--surface); padding: 1.4rem 1.6rem; margin: 0 0 3rem; }
+.together ol { margin: .4rem 0 0; padding-left: 1.3rem; font-size: 1.08rem; }
+.together li { padding: .2rem 0; }
+
+/* meal editor */
+.dishes .partrows { display: flex; flex-direction: column; }
+.partrow { display: grid; grid-template-columns: auto 9rem minmax(0, 1fr) 6rem auto; gap: .6rem; align-items: center; padding: .5rem 0; border-bottom: 1px solid var(--line); }
+.partmove { display: flex; flex-direction: column; line-height: 1; }
+.partmove .linkbtn, .partrow > .linkbtn { padding: 0 .25rem; font-size: 1rem; }
+.aftersave .check { flex-wrap: wrap; }
+.aftersave input[type=radio] { width: auto; accent-color: var(--accent); }
+
+/* planner: a meal lists its dishes */
+.mealparts { list-style: none; margin: .25rem 0 0; padding: 0; }
+.mealparts li { font: 400 .78rem/1.35 var(--sans); color: var(--muted); padding: .1rem 0; display: flex; gap: .35rem; }
+.mealparts li a { color: var(--muted); font-weight: 400; }
+.mealparts b { font-weight: 600; color: var(--muted); font-size: .6rem; letter-spacing: .09em; text-transform: uppercase; min-width: 2.8rem; padding-top: .12rem; }
+.mealparts b.main { color: var(--accent); }
+
+@media (max-width: 760px) {
+  .menucard .course { grid-template-columns: 64px 1fr; }
+  .menucard img, .menucard .noimg { width: 64px; height: 52px; }
+  .menucard .cmeta { display: none; }
+  .timeline li { grid-template-columns: 4rem 1fr; }
+  .timeline .what { grid-column: 2; }
+  .chap-head { grid-template-columns: auto 1fr; }
+  .chap-head .meta { grid-column: 1 / -1; }
+  .partrow { grid-template-columns: auto minmax(0, 1fr) 4.5rem auto; }
+  .partrow select[name=part_role] { grid-column: 2 / 4; grid-row: 1; }
+  .partrow select[name=part_recipe] { grid-column: 2 / 3; }
+  .ideagrid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.4rem 1rem; }
+  .jump { top: 5.2rem; justify-content: flex-start; flex-wrap: nowrap; overflow-x: auto; }
+  .jump a { white-space: nowrap; }
+}
+.mode-epaper .idea.ai { opacity: 1; }
+.mode-epaper .idea.ai strong { font-style: italic; }
+.mode-epaper .jump { position: static; }
+.mode-epaper .menucard, .mode-epaper .servewith, .mode-epaper .gameplan, .mode-epaper .chap-head { border-top-color: #000; }
+.mode-epaper .chap-num, .mode-epaper .timeline .t, .mode-epaper .role.main { color: #000; }
+@media print { .jump, .servewith, .servingsbar { display: none; } .chapter { break-inside: avoid-page; } }
+.chapter .recipebody > section { margin-bottom: 0; }
+.twocol:has(> label.kind-standard[hidden]) { grid-template-columns: 1fr; }

@@ -1,8 +1,8 @@
 {% extends "base.html" %}
 {% block title %}Recipes{% endblock %}
 {% block content %}
-<div class="sechead"><h1>{{ 'Breads' if kind == 'bread' else 'Recipes' }}</h1>
-  <span class="actions" style="margin:0"><a class="btn" href="/recipes/new">Write a recipe</a><a class="btn" href="/recipes/new?kind=bread">New bread</a></span></div>
+<div class="sechead"><h1>{{ {'bread': 'Breads', 'meal': 'Meals'}.get(kind, 'Recipes') }}</h1>
+  <span class="actions" style="margin:0"><a class="btn" href="/recipes/new">Write a recipe</a><a class="btn" href="/recipes/new?kind=bread">New bread</a><a class="btn" href="/recipes/new?kind=meal">New meal</a></span></div>
 <form class="filters" method="get" action="/recipes">
   <input type="search" name="q" value="{{ q }}" placeholder="Search title, ingredient, tag…">
   <select name="sort" onchange="this.form.submit()">
@@ -17,7 +17,8 @@
 </form>
 {% if all_tags %}
 <div class="tags">
-  <a href="/recipes" class="tag {{ 'on' if not tag and kind != 'bread' }}">All</a>
+  <a href="/recipes" class="tag {{ 'on' if not tag and not kind }}">All</a>
+  <a href="/recipes?kind=meal" class="tag {{ 'on' if kind == 'meal' }}">Meals</a>
   <a href="/recipes?kind=bread" class="tag {{ 'on' if kind == 'bread' }}">Breads</a>
   {% if kind == "bread" %}<a href="/levain" class="tag">Levain calculator</a>{% endif %}
   {% for t in all_tags %}<a href="/recipes?tag={{ t|urlencode }}" class="tag {{ 'on' if tag|lower == t|lower }}">{{ t }}</a>{% endfor %}

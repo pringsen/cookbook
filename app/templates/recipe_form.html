@@ -2,28 +2,70 @@
 {% set src = recipe or draft %}
 {% block title %}{{ 'Edit ' ~ recipe.title if recipe else 'New recipe' }}{% endblock %}
 {% block content %}
-<h1>{{ 'Edit recipe' if recipe else ('Check imported recipe' if draft else 'Write a recipe') }}</h1>
+{% set k = kind or (recipe.kind if recipe else 'standard') %}
+{% set ctx_meal = for_meal or pair_for %}
+{% if ctx_meal %}<p class="kicker"><a class="muted" href="/recipes/{{ ctx_meal.id }}">← {{ ctx_meal.title }}</a></p>{% endif %}
+<h1>{% if recipe %}{{ 'Edit meal' if k == 'meal' else 'Edit recipe' }}{% elif ctx_meal %}{{ 'Create ' ~ (role|lower if role else 'side') ~ ' dish' }}{% elif k == 'meal' %}New meal{% else %}{{ 'Check imported recipe' if draft else 'Write a recipe' }}{% endif %}</h1>
 {% if import_note %}<div class="flash info">{{ import_note }}</div>{% endif %}
 <form method="post" enctype="multipart/form-data" action="{{ '/recipes/%d/edit' % recipe.id if recipe else '/recipes/new' }}" class="stack recipeform">
   <input type="hidden" name="csrf" value="{{ csrf }}">
-  {% set k = kind or (recipe.kind if recipe else 'standard') %}
+  {% if ctx_meal %}
+  <input type="hidden" name="kind" value="standard">
+  {% if pairing %}<input type="hidden" name="pairing_id" value="{{ pairing.id }}">{% endif %}
+  {% if pair_for %}<input type="hidden" name="pair_for" value="{{ pair_for.id }}"><input type="hidden" name="role" value="{{ role }}">{% endif %}
+  {% if for_meal %}
+  <input type="hidden" name="for_meal" value="{{ for_meal.id }}">
+  <fieldset class="aftersave">
+    <legend>After saving</legend>
+    {% if pairing and pairing.is_idea %}<p class="muted small">✦ AI alternative for <b>{{ for_meal.title }}</b>{% if pairing.note %}: {{ pairing.note }}{% endif %}</p>{% endif %}
+    <label class="check"><input type="radio" name="after" value="add" checked> Add to “{{ for_meal.title }}” as
+      <select name="role" class="auto">{% for ro in ROLES %}<option {{ 'selected' if ro == role }}>{{ ro }}</option>{% endfor %}</select></label>
+    {% if for_meal.parts %}
+    <label class="check"><input type="radio" name="after" value="replace:{{ for_meal.parts[-1].id }}" data-replace> Replace
+      <select class="auto" data-replace-select>{% for part in for_meal.parts %}<option value="replace:{{ part.id }}" {{ 'selected' if loop.last }}>{{ part.recipe.title }}</option>{% endfor %}</select></label>
+    {% endif %}
+    <label class="check"><input type="radio" name="after" value="keep"> Only save it, keep it as an alternative</label>
+    {% if for_meal.parts|selectattr('role', 'equalto', 'Main')|list %}
+    <label class="check"><input type="checkbox" name="pair_main" value="1" checked> <span>Also suggest it with {% for part in for_meal.parts if part.role == 'Main' %}<i>{{ part.recipe.title }}</i>{{ ', ' if not loop.last }}{% endfor %} in other meals</span></label>
+    {% endif %}
+  </fieldset>
+  {% endif %}
+  {% else %}
   <div class="kindswitch" role="radiogroup" aria-label="Recipe type">
-    <label class="check"><input type="radio" name="kind" value="standard" {{ 'checked' if k != 'bread' }} data-kind> Regular recipe</label>
+    <label class="check"><input type="radio" name="kind" value="standard" {{ 'checked' if k not in ('bread', 'meal') }} data-kind> Regular recipe</label>
     <label class="check"><input type="radio" name="kind" value="bread" {{ 'checked' if k == 'bread' }} data-kind> Bread with baker's percentages</label>
+    <label class="check"><input type="radio" name="kind" value="meal" {{ 'checked' if k == 'meal' }} data-kind> Meal (several dishes)</label>
   </div>
+  {% endif %}
   <label>Title <input name="title" required value="{{ src.title if src else '' }}"></label>
   <label>Short description <textarea name="description" rows="2">{{ src.description if src else '' }}</textarea></label>
   <div class="row">
-    <label class="kind-standard" {{ 'hidden' if k == 'bread' }}>Servings <input type="number" name="servings" min="1" value="{{ src.servings if src and src.servings else '' }}"></label>
-    <label>Prep (min) <input type="number" name="prep_minutes" min="0" value="{{ src.prep_minutes if src and src.prep_minutes is not none else '' }}"></label>
-    <label>Cook (min) <input type="number" name="cook_minutes" min="0" value="{{ src.cook_minutes if src and src.cook_minutes is not none else '' }}"></label>
+    <label data-kinds="standard meal" {{ 'hidden' if k == 'bread' }}>{{ 'Serves' if k == 'meal' else 'Servings' }} <input type="number" name="servings" min="1" value="{{ src.servings if src and src.servings else '' }}"></label>
+    <label data-kinds="standard bread" {{ 'hidden' if k == 'meal' }}>Prep (min) <input type="number" name="prep_minutes" min="0" value="{{ src.prep_minutes if src and src.prep_minutes is not none else '' }}"></label>
+    <label data-kinds="standard bread" {{ 'hidden' if k == 'meal' }}>Cook (min) <input type="number" name="cook_minutes" min="0" value="{{ src.cook_minutes if src and src.cook_minutes is not none else '' }}"></label>
+    <label data-kinds="meal" {{ 'hidden' if k != 'meal' }}>Usual serving time <input type="time" name="serve_at" value="{{ recipe.serve_at if recipe else '' }}"></label>
     <label>Rating <select name="rating"><option value="">–</option>{% for i in range(5,0,-1) %}<option value="{{ i }}" {{ 'selected' if recipe and recipe.rating == i }}>{{ '★' * i }}</option>{% endfor %}</select></label>
   </div>
+  <fieldset class="dishes" data-kinds="meal" {{ 'hidden' if k != 'meal' }}>
+    <legend>Dishes</legend>
+    <p class="muted small">Each dish is a normal recipe from your collection, with its role in the meal. The optional number cooks that dish for a different number of people.</p>
+    {% set rows = (recipe.parts if recipe and recipe.parts else []) %}
+    <div class="partrows" data-partrows>
+      {% for part in rows %}{% with sel_role = part.role, sel_recipe = part.recipe_id, sel_srv = part.servings %}{% include "_part_row.html" %}{% endwith %}{% endfor %}
+      {% if not rows %}{% with sel_role = 'Main', sel_recipe = None, sel_srv = None %}{% include "_part_row.html" %}{% endwith %}
+      {% with sel_role = 'Side', sel_recipe = None, sel_srv = None %}{% include "_part_row.html" %}{% endwith %}{% endif %}
+    </div>
+    <template data-part-template>{% with sel_role = 'Side', sel_recipe = None, sel_srv = None %}{% include "_part_row.html" %}{% endwith %}</template>
+    <div class="actions" style="margin:.3rem 0 0">
+      <button class="btn small" type="button" data-add-part>+ Add dish</button>
+      {% if recipe %}<a class="btn small" href="/recipes/new?meal={{ recipe.id }}&amp;role=Side">+ Write a new dish</a>{% endif %}
+    </div>
+  </fieldset>
   <div class="kind-bread" {{ 'hidden' if k != 'bread' }}>{% with bs = bread_spec or {} %}{% include "_bread_editor.html" %}{% endwith %}</div>
   <div class="twocol">
-    <label class="kind-standard" {{ 'hidden' if k == 'bread' }}>Ingredients <small class="muted">one per line, e.g. “200 g flour”. End a line with “:” for a section.</small>
+    <label class="kind-standard" data-kinds="standard" {{ 'hidden' if k != 'standard' }}>Ingredients <small class="muted">one per line, e.g. “200 g flour”. End a line with “:” for a section.</small>
       <textarea name="ingredients" rows="14">{% if recipe %}{{ recipe.ingredients }}{% elif draft %}{{ draft.ingredients|join('\n') }}{% endif %}</textarea></label>
-    <label>Method <small class="muted">one step per line</small>
+    <label><span data-kinds="standard bread" {{ 'hidden' if k == 'meal' }}>Method <small class="muted">one step per line</small></span><span data-kinds="meal" {{ 'hidden' if k != 'meal' }}>Bring it together <small class="muted">final steps across the dishes, one per line</small></span>
       <textarea name="instructions" rows="14">{% if recipe %}{{ recipe.instructions }}{% elif draft %}{{ draft.instructions|join('\n') }}{% endif %}</textarea></label>
   </div>
   <label>Notes <textarea name="notes" rows="3">{{ src.notes if src else '' }}</textarea></label>
@@ -48,8 +90,11 @@
   {% endif %}
 
   <div class="actions">
-    <button class="btn primary">Save recipe</button>
-    <a class="btn" href="{{ '/recipes/%d' % recipe.id if recipe else '/recipes' }}">Cancel</a>
+    <button class="btn primary">{% if for_meal %}Save and add to meal{% elif k == 'meal' %}Save meal{% else %}Save recipe{% endif %}</button>
+    {% if pairing and pairing.is_idea %}
+    <button class="btn" type="submit" formaction="/pairings/{{ pairing.id }}/draft" formnovalidate name="meal_id" value="{{ ctx_meal.id }}">✦ Try another version</button>
+    {% endif %}
+    <a class="btn" href="{{ '/recipes/%d' % recipe.id if recipe else ('/recipes/%d' % ctx_meal.id if ctx_meal else '/recipes') }}">Cancel</a>
   </div>
 </form>
 {% endblock %}

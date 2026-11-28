@@ -1,0 +1,65 @@
+{# "Serve with" ideas for a recipe or a meal. Needs: base (the recipe/meal), ideas, dishes, ai_ready. #}
+{% set is_meal = base.kind == 'meal' %}
+<section class="servewith noprint" id="serve-with">
+  <div class="sechead"><h2>Serve with</h2>
+    {% if ideas %}<span class="muted small">{{ 'Swap a dish or add one to the meal.' if is_meal else 'Dishes that go well with this one.' }}</span>{% endif %}</div>
+  {% if ideas %}
+  <div class="ideagrid">
+    {% for p in ideas %}
+    <div class="idea {{ 'ai' if p.is_idea }}">
+      {% if p.side %}
+        <a href="/recipes/{{ p.side.id }}" class="ideaimg">{% if p.side.image %}<img src="/media/{{ p.side.image }}" alt="" loading="lazy">{% else %}<span>{{ p.side.title[:1] }}</span>{% endif %}</a>
+        <strong><a href="/recipes/{{ p.side.id }}">{{ p.side.title }}</a></strong>
+        <span class="role">{{ 'Your recipe' if p.source == 'mine' else 'From an AI idea' }} · {{ p.role }}</span>
+        {% if p.note %}<em>{{ p.note }}</em>{% elif p.side.description %}<em>{{ p.side.description }}</em>{% endif %}
+        {% if is_meal %}
+        <form method="post" action="/pairings/{{ p.id }}/use" class="ideaacts">
+          <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="meal_id" value="{{ base.id }}">
+          <select name="part_id" aria-label="How to use {{ p.side.title }}">
+            <option value="">Add to the meal</option>
+            {% for part in base.parts %}<option value="{{ part.id }}">Instead of {{ part.recipe.title }}</option>{% endfor %}
+          </select>
+          <button class="btn small">Use</button>
+        </form>
+        {% endif %}
+      {% else %}
+        <span class="ideaimg"><span>✦</span></span>
+        <span class="badge">✦ AI</span>
+        <strong>{{ p.title }}</strong>
+        <span class="role">✦ AI alternative · {{ p.role }}</span>
+        {% if p.note %}<em>{{ p.note }}</em>{% endif %}
+        <form method="post" action="/pairings/{{ p.id }}/draft" class="ideaacts" data-busy="The AI is writing the recipe…">
+          <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="meal_id" value="{{ base.id }}">
+          <button class="btn small primary">Create recipe</button>
+        </form>
+      {% endif %}
+      {% if p.recipe_id == base.id %}
+      <form method="post" action="/pairings/{{ p.id }}/delete" class="ideax">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="{{ base.id }}">
+        <button class="linkbtn" title="{{ 'Dismiss this idea' if p.is_idea else 'Remove from Serve with' }}" aria-label="Remove {{ p.label }}">×</button>
+      </form>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+  <div class="ideamore">
+    {% if ai_ready %}
+    <form method="post" action="/recipes/{{ base.id }}/pairings/suggest" data-busy="Asking the AI for ideas…" class="inline">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="btn small">✦ {{ 'Suggest more' if ideas else 'Suggest dishes to serve with it' }}</button>
+    </form>
+    {% endif %}
+    <details class="inline-details">
+      <summary class="btn small">+ Add one of my recipes</summary>
+      <form method="post" action="/recipes/{{ base.id }}/pairings/add" class="row addpair">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <select name="side_id" required><option value="">– pick a recipe –</option>{% for d in dishes %}<option value="{{ d.id }}">{{ d.title }}</option>{% endfor %}</select>
+        <select name="role">{% for ro in ROLES if ro != 'Main' %}<option>{{ ro }}</option>{% endfor %}</select>
+        <button class="btn small">Add</button>
+      </form>
+    </details>
+    {% if is_meal %}<a class="btn small" href="/recipes/new?meal={{ base.id }}&amp;role=Side">+ Write a new side dish</a>{% endif %}
+    {% if ideas|selectattr('is_idea')|list %}<span class="muted small">✦ AI ideas stay faded until you turn one into a recipe.</span>{% endif %}
+  </div>
+</section>
