@@ -11,10 +11,11 @@ This README is two things at once:
    > (tech stack, data model, routes, business rules, AI integration, Docker/TrueNAS deployment). Keep the
    > file layout. When done, run the acceptance tests in section 13 against the Docker Compose stack.
 
-Version described: **1.7** (November 2026): book-like design, tablet mode, e-paper mode, cook mode, kitchen display,
+Version described: **1.8** (November 2026): book-like design, tablet mode, e-paper mode, cook mode, kitchen display,
 bread recipes with a baker's percentage calculator, sourdough levain calculator, e-paper whole-recipe view sized to the display,
 **meals made of several dishes** (main, sides…) with a game plan and "Serve with" ideas (your recipes and AI alternatives),
-AI kitchen review and twists, and a **Claude connector** (remote MCP server with OAuth) to read and change the cookbook from Claude.
+AI kitchen review and twists, a **Claude connector** (remote MCP server with OAuth) to read and change the cookbook from Claude,
+and a **recipe history** with tracked changes, who made each change, and roll back or new recipe from any version.
 
 ---
 
@@ -36,9 +37,9 @@ from desktop and phone browsers on the home network.
 | Levain calculator | For sourdough: build the levain from a starter with a feed ratio starter : water : flour (e.g. 1:3:5) and a **starter hydration** input (e.g. 60 % stiff or 100 % liquid). Shows grams of starter, water and flour, the resulting levain hydration and its total flour/water. Inside a bread recipe it is a switch: the levain's water % then follows from the ratio, and the build amount can include an extra % (leftover in the jar). Stand-alone page at `/levain`; results update live while you type (no Calculate button). |
 | Meals | A recipe can be of type **Meal**: several dishes, each a normal recipe from the collection with a **role** (Main, Side, Starter, Sauce, Salad, Bread, Dessert, Drink) and optional own servings. The meal page has a **menu card** (one row per dish: picture, role, name, times, link to its chapter), **Serve with** ideas, a **game plan** (timeline worked out backwards from a serving time using each dish's prep and cook times), one numbered **chapter** per dish (ingredients + method, scaled to the meal's servings) and a "Bring it together" section (the meal's own steps). A sticky jump bar links the sections. Cook mode, planner, shopping list and kitchen display treat a meal as one entry and expand its dishes. |
 | Serve with | Every recipe and meal has a "Serve with" row: your own recipes that go with it (add any recipe with a role) and **AI alternatives** ("Suggest more" asks Claude for 3 ideas). AI ideas are shown faded with an "✦ AI" badge until you turn one into a recipe with **Create recipe**: Claude drafts the full recipe, which opens in the normal form; after saving you choose to add it to the meal, replace one of its dishes (the replaced dish stays as an alternative), or only keep it as an alternative, and optionally to suggest it with the meal's main dish everywhere. On a meal, a "Serve with" recipe can be added or swapped in with one click; a meal also shows the ideas of its main dish. "Write a new side dish" opens a blank form that adds the result to the meal. |
-| Kitchen review (AI) | "✦ Review" on a recipe asks Claude for an honest review aimed at low-hanging fruit: a short verdict, what the recipe already gets right, and at most 5 notes (each with impact *Big win / Worth it / Polish* and effort, e.g. "1 min"). Each note sits under the line it changes, with the words it changes underlined, and can be included or skipped ("Polish" notes start skipped). If the recipe is already good, the review says so plainly (green verdict, no notes) and offers a twist instead. "Preview N changes" opens your recipe and the improved one **side by side** (deletions struck out on the left, additions highlighted on the right with the reason); then **Update my recipe** (old version kept under Earlier versions), **Save as a copy** ("<title> (improved)", linked as a variation) or Cancel. |
+| Kitchen review (AI) | "✦ Review" on a recipe asks Claude for an honest review aimed at low-hanging fruit: a short verdict, what the recipe already gets right, and at most 5 notes (each with impact *Big win / Worth it / Polish* and effort, e.g. "1 min"). Each note sits under the line it changes, with the words it changes underlined, and can be included or skipped ("Polish" notes start skipped). If the recipe is already good, the review says so plainly (green verdict, no notes) and offers a twist instead. "Preview N changes" opens your recipe and the improved one **side by side** (deletions struck out on the left, additions highlighted on the right with the reason); then **Update my recipe** (old version kept in History), **Save as a copy** ("<title> (improved)", linked as a variation) or Cancel. |
 | Twists (AI) | "✦ Add a twist" asks Claude for 4 smart ideas that give the dish a new character (e.g. smoky, lighter, texture, another cuisine), optionally steered with free text ("spicier", "use the leftover feta"). They show as faded cards in a **Twists** section below the recipe with a one-line summary and how much changes; "Preview side by side" opens the same comparison page with **Save as a variation** (its own recipe, linked back, "A variation of …" on its page), **Apply to my recipe** (old version kept) or Discard. Saved twists stay as normal cards. |
-| Earlier versions | Every edit, applied review or twist keeps the previous content (title, description, servings, times, ingredients, steps, notes, bread formula); the recipe page lists the last 20 with one-click **Restore** (the replaced content is kept too). |
+| History | Every edit, applied review or twist, change from Claude and rollback keeps the previous content (title, description, servings, times, ingredients, steps, notes, bread formula) together with **what** changed, **when** and **who or what** made the change (the person's name, Kitchen review, Twist, Claude connector, Rolled back; the first version says Imported from <site> or Created). "↺ History · N" on the recipe page opens the History page: versions newest first on the left (date, what, source badge, a short summary of the change), the chosen version on the right as a recipe with **tracked changes** (struck out / marked): *What this change did*, *Changes since, up to today* or *Just this version*. From any earlier version: **Roll back to this version** (the recipe keeps its place, cookbooks, plans and log; today's version becomes a new version, so a rollback can be undone) or **New recipe from this version** (named, linked as a variation, gets a copy of the photo). Both go through one dialog with the two choices. |
 | Cookbooks | User-defined collections (name, description, colour). A recipe can be in several cookbooks. Add/remove recipes from either side. |
 | Cooking calendar | Log what was cooked, on which date, **for whom** (free text, comma separated), notes and rating. Month grid view, list of the month, filter by person. Each recipe page shows how often and when it was cooked, with history. Entries can be for a recipe or free text ("Leftover stir fry"). |
 | Meal planner | Week view (Mon–Sun) with meals breakfast / lunch / dinner / snack. Add a recipe (with optional servings) or a note ("Eating out") to any day. Mark a planned meal as cooked (creates a calendar entry). Navigate weeks. |
@@ -47,7 +48,7 @@ from desktop and phone browsers on the home network.
 | Tablet mode (iPad) | Per-device display mode with large touch targets, bigger text, ingredients pinned next to the steps, planner cards that fit portrait iPads. **Cook mode** shows one step at a time in large type with the ingredients alongside; swipe, arrow keys or big Back/Next buttons; the screen stays on (Wake Lock). |
 | E-paper mode | Per-device mode for e-ink readers and displays (Kindle, Kobo, PocketBook, Boox, reMarkable): pure black on white, no colours, shadows, photos in lists, animations or hover effects; thick borders; large serif/sans type. Cook mode shows the **whole recipe on one screen** (ingredients, levain build, method, notes) as one text flow in columns: the bigger the display, the more columns and the larger the type (Kindle portrait: 1 column, 10" panel: 2–3, 13" landscape: 3–4). "One step at a time" switches to the paged mode (plain links, works without JavaScript). On screens ≥ 1100 px wide the recipe page's method also flows into columns. |
 | Kitchen display | Read-only `/kitchen` page for a wall tablet or e-paper screen: today's and the next days' meals, the shopping list, recently cooked dishes and, where the screen has room, today's recipe in full ("Cooking today"). On e-paper it shows as many days as fit (3 / 5 / 7 by screen size); auto-refresh every 15 min. Opened with a secret display link (no login) that an admin creates or revokes in Settings. |
-| Claude connector (MCP) | A remote MCP server at `/mcp` (streamable HTTP) so the household can use the cookbook from Claude (claude.ai web, desktop and phone apps, Claude Code) as a custom connector. Sign-in is OAuth 2.1 against the cookbook's own accounts: Claude registers itself, the person signs in and presses **Allow** (with an "Allow changes" switch for read-only access). Fallback: personal access tokens from Settings (`Authorization: Bearer cbk_…` or `?token=cbk_…`). 22 tools: overview, search, full recipes (scaled), history, cooking log, meal plan, shopping list; create / update recipes and meals, precise line edits, restore versions, cookbooks, log cooked, plan / move / remove meals, shopping list add / from recipe / from plan / tick / remove. Recipe changes go through the same path as the edit form, so the earlier version is kept under Earlier versions. Recipes can't be deleted through it. Settings › Claude connector shows the URL, connected apps and tokens (disconnect any). |
+| Claude connector (MCP) | A remote MCP server at `/mcp` (streamable HTTP) so the household can use the cookbook from Claude (claude.ai web, desktop and phone apps, Claude Code) as a custom connector. Sign-in is OAuth 2.1 against the cookbook's own accounts: Claude registers itself, the person signs in and presses **Allow** (with an "Allow changes" switch for read-only access). Fallback: personal access tokens from Settings (`Authorization: Bearer cbk_…` or `?token=cbk_…`). 22 tools: overview, search, full recipes (scaled), history, cooking log, meal plan, shopping list; create / update recipes and meals, precise line edits, restore versions, cookbooks, log cooked, plan / move / remove meals, shopping list add / from recipe / from plan / tick / remove. Recipe changes go through the same path as the edit form, so the earlier version is kept in History (source *Claude connector*, by the signed-in person). Recipes can't be deleted through it. Settings › Claude connector shows the URL, connected apps and tokens (disconnect any). |
 | Settings | Anthropic API key and model (admin only; env vars override), people, password, JSON export. |
 | Backup | `/export.json` download of all recipes, cookbooks and calendar entries; dataset snapshots on TrueNAS. |
 
@@ -114,6 +115,7 @@ cookbook/
     ├── bread.py               # baker's percentages + levain build (section 6.7)
     ├── meals.py               # meals: parts, game plan, serve-with ideas (section 6.6a)
     ├── kitchen.py             # kitchen review + twists: line edits, side-by-side diff, versions (6.6b)
+    ├── history.py             # recipe history: versions, change summaries, tracked changes, roll back (6.6c)
     ├── actions.py             # changes shared by web and MCP: shopping merge, recipe_change() versioning
     ├── oauth.py               # OAuth 2.1 server for the Claude connector + bearer token check (6.8)
     ├── mcp_server.py          # remote MCP server at /mcp: JSON-RPC, tool definitions (6.8)
@@ -130,7 +132,8 @@ cookbook/
         _bread_lists.html (levain + final dough lists for cook mode), _levain_build.html, levain.html,
         meal.html (meal page), _serve_with.html (Serve with row), _part_row.html (meal editor row),
         _review.html (review verdict), _review_note.html (one note), _twists.html (Twists section),
-        compare.html (side-by-side preview for review and twists), oauth_consent.html (connector Allow page)
+        compare.html (side-by-side preview for review and twists), oauth_consent.html (connector Allow page),
+        history.html (recipe history with tracked changes and the roll back / new recipe dialog)
 ```
 
 ---
@@ -204,9 +207,12 @@ big|medium|polish, effort, edits[]}`) · `basis` str(40) (fingerprint of the lin
 `minutes_delta` int · `edits` text (JSON list) · `basis` str(40) · `variation_id` FK recipes SET NULL null (the saved
 variation) · `created_at`.
 
-**recipe_versions**: `id` · `recipe_id` FK recipes CASCADE indexed · `reason` str(200) (e.g. "Before editing",
-"Before kitchen review: …", "Before the twist “…”") · copies of `title`, `description`, `servings`, `prep_minutes`,
-`cook_minutes`, `ingredients`, `instructions`, `notes`, `bread` · `created_at`.
+**recipe_versions**: `id` · `recipe_id` FK recipes CASCADE indexed · `reason` str(200): what the change that
+follows did ("Edited", "Kitchen review: …", "Twist: …", Claude's change note or "Changed from Claude", "Rolled back to
+version N"; rows from before 1.8 say "Before editing" etc.) · `source` str(20) default '' (`edit` | `review` | `twist`
+| `claude` | `restore`; '' = before 1.8) · `author_id` FK users SET NULL nullable · copies of `title`, `description`,
+`servings`, `prep_minutes`, `cook_minutes`, `ingredients`, `instructions`, `notes`, `bread` (the content **before**
+the change) · `created_at`. Added to existing databases by `NEW_COLUMNS`.
 
 **oauth_clients**: `id` · `client_id` str(80) unique (`cl_…`) · `secret_hash` str(64) (SHA-256; empty = public
 client) · `name` str(200) · `redirect_uris` text (JSON list) · `created_at`.
@@ -343,8 +349,35 @@ cascade; cookbook links cascade.
   the original's servings, times (+delta), tags, kind, bread formula and cookbooks, no photo, `variation_of_id` set,
   notes extended with "Kitchen review changes: …" or "A twist on “…”: summary".
 - Edit form: a snapshot is stored only when one of the version fields actually changed.
-- Restore: snapshot the current content ("Before restoring an older version"), then copy the version's fields back.
+- Rolling back: see 6.6c.
 - Meals have no review or twists (their dishes do).
+
+### 6.6c Recipe history (`app/history.py`)
+
+- Versions are derived, not stored separately: for `recipe_versions` rows r1…rn of a recipe (by id), version 1 is
+  r1's content (how the recipe started; without rows, the recipe itself), version k+1 is the content after change k,
+  i.e. row k+1's content, or the recipe itself for the newest (marked *Current*). Change k's time, source, author
+  and reason are row k's. Version 1 uses the recipe's `created_at` and `created_by`, "Imported from <host>" when
+  `source_url` is set, else "First version". Numbers are stable because rows are only added.
+- Rows from before 1.8 (no `source`) get one guessed from the reason (kitchen review / twist / Claude / restore /
+  edit) and "Before …" is dropped from the text; their author is unknown ("Manual edit").
+- Summary of a change (old → new content): title, serves, prep, cook, ingredient lines (line diff; a single changed
+  line shows "old → new", else − / + lines), steps ("~ Step N: …", "+ Step N", "− Step N"), description, notes,
+  dough settings; at most 4 lines ("and N more"). A plain "Edited" is named after its first two summary lines.
+- Tracked changes: lines are diffed with `difflib.SequenceMatcher`; replaced line pairs get a word diff
+  (`<del>` / `<ins>`), extra lines are whole `<del>` / `<ins>`. Applies to title, description, serves, times,
+  ingredients, steps and notes.
+- Show modes: `change` (previous → this version; default for the current version), `since` (this version → today;
+  default for older versions), `clean` (no marks). Version 1 has no `change`, the current version no `since`.
+- Roll back to version k: `recipe_change(…, "Rolled back to version k", "restore", user)` and copy the version's
+  fields, so today's content becomes a row (undo = roll back again). Rolling back to the current version does nothing.
+  Stale review notes and unsaved twists are dropped as with any change.
+- New recipe from version k: new recipe with that version's content, the given title (default
+  "<title> (version k)"), the original's tags, kind, `source_url` and cookbooks, a copy of the photo file (new name),
+  `variation_of_id` = the original, `created_by` = the person. The original is not touched.
+- Times are stored in UTC and shown in the container's `TZ`: "Today, 07:42", "Yesterday, 19:10", "27 Nov, 21:03",
+  "3 Mar 2025".
+- Meals have no history page (their dishes do).
 
 ### 6.7 Bread: baker's percentages and levain (`app/bread.py`)
 
@@ -450,8 +483,10 @@ page answering the POST (not via flash/session), with the `?token=` URL and the 
 | `create_cookbook`, `log_cooked`, `plan_meal`, `update_planned_meal` (cooked → calendar entry), `remove_planned_meal` | |
 | `add_to_shopping_list`, `add_recipe_to_shopping_list`, `add_meal_plan_to_shopping_list` (uncooked entries), `update_shopping_items`, `remove_shopping_items` | same merging as the web pages |
 
-Recipe changes use `actions.recipe_change(db, recipe, reason)` (also used by the edit form): snapshot before, keep it
-as a `recipe_versions` row if the content changed, drop stale review notes / unsaved twists.
+Recipe changes use `actions.recipe_change(db, recipe, reason, source, author)` (also used by the edit form with
+"Edited", "edit", the person): snapshot before, keep it as a `recipe_versions` row if the content changed, drop stale
+review notes / unsaved twists. The connector passes source `claude` and the signed-in person; `get_recipe_history`
+returns `changed_by` and `source` with each version.
 
 **Login throttle.** Because the app is reachable from the internet for the connector, `/login` refuses after
 10 wrong passwords per client address or 30 per username in 15 minutes (in memory).
@@ -554,7 +589,8 @@ session. Errors render `error.html` with code and friendly text.
 | GET `/recipes/{id}/review/preview?note=1&note=2`; POST `/recipes/{id}/review/apply` (`note`…, `mode=update|copy`) | side-by-side preview of the chosen notes; apply them to the recipe or save as "(improved)" copy |
 | POST `/recipes/{id}/twists` (`steer`) | ask the AI for 4 twists |
 | GET `/twists/{id}`; POST `/twists/{id}/save`, `/apply`, `/delete` | side-by-side preview; save as variation; apply to the recipe; discard |
-| POST `/versions/{id}/restore` | restore an earlier version |
+| GET `/recipes/{id}/history?v=N&show=change|since|clean` | History page (default: the version before the current one) |
+| POST `/recipes/{id}/history/{n}` (`action=rollback|copy`, `title`) | roll back to version n, or create a new recipe from it |
 | GET `/levain?target=45&s=1&w=3&f=5&h=100` | stand-alone levain calculator (works without JS, live with JS) |
 | GET/POST `/recipes/{id}/edit` | edit; image upload / remove / keep |
 | POST `/recipes/{id}/delete`, `/favorite`, `/cookbooks`, `/shopping`, `/cooked`, `/plan` | actions from the detail page |
@@ -825,19 +861,27 @@ OCI labels (links the package to the repo), using `GITHUB_TOKEN` with `packages:
 
 23. Kitchen review (mocked AI): "Review" on a recipe shows the verdict and notes under their lines; skipping one changes
     the button to "Preview 2 changes"; the preview shows both columns; "Update my recipe" changes the steps, removes the
-    review and lists one entry under Earlier versions. A recipe the AI calls good shows the green verdict and no notes.
+    review and adds a version with source Kitchen review to History. A recipe the AI calls good shows the green verdict and no notes.
     With `?servings=8` the notes still show. "Add a twist" shows 3 faded cards (a twist pointing at a missing line is
     dropped); "Save as a variation" opens the new recipe with "A variation of …" and the twist becomes a normal card.
-    Restore brings the old steps back and removes the unsaved twists. Starting a v1.5 database adds
+    Rolling back in History brings the old steps back and removes the unsaved twists. Starting a v1.5 database adds
     `recipes.variation_of_id` and the tables `recipe_reviews`, `twists`, `recipe_versions`.
 
 24. Claude connector: `POST /mcp` without a token → 401 with `resource_metadata`; the full OAuth flow (register with
     `https://claude.ai/api/mcp/auth_callback`, authorize → login → consent → code, token with PKCE) works; a wrong
     verifier fails and burns the code; registering `https://evil.example/cb` → 400. With the token: `initialize`,
-    22 tools listed; `edit_recipe_lines` changes a line and History has "Before a change by Claude: …";
+    22 tools listed; `edit_recipe_lines` changes a line and History shows it with the Claude connector badge and the change note;
     `restore_recipe_version` brings it back; a meal can be created from parts; plan → shop for the plan → tick →
     remove; marking a plan entry cooked logs it. Refresh rotates (old access and refresh tokens stop working). A
     read-only personal token lists 8 tools and gets `isError` on writes; disconnecting it in Settings → 401.
+
+25. History: edit a recipe twice, then open "↺ History · 3": three versions, newest *Current*, each with the
+    person's name and a summary; version 2 shows struck-out / marked words for "Changes since"; "What this change
+    did" on the current version marks the last edit. "Roll back to this version" → dialog (works without JavaScript,
+    `#use`) → the recipe has version 2's content and History has 4 versions, the newest "Rolled back to version 2";
+    rolling back to version 3 undoes it. "New recipe from this version" with a name creates that recipe ("A variation
+    of …", own copy of the photo); the original is unchanged. Starting a 1.7 database adds `recipe_versions.source`
+    and `author_id`; old rows show with a guessed source.
 
 ---
 

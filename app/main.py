@@ -4,7 +4,7 @@ import json
 import logging
 import secrets
 import uuid
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote
 
@@ -18,7 +18,7 @@ from sqlalchemy import func, or_, select
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import ai, bread, config, importer, kitchen, meals, oauth
+from . import ai, bread, config, history, importer, kitchen, meals, oauth
 from .actions import add_recipe_to_shopping, add_to_shopping, drop_stale_suggestions, recipe_change
 from . import ingredients as ing
 from .auth import hash_password, verify_password
@@ -65,7 +65,22 @@ def fmt_minutes(m):
     return f"{h} h {mi} min" if h and mi else (f"{h} h" if h else f"{mi} min")
 
 
+def history_when(t: datetime) -> str:
+    """A stored (UTC) time as local time: 'Today, 07:42', 'Yesterday, 19:10', '27 Nov, 21:03', '3 Mar 2025'."""
+    local = t.replace(tzinfo=timezone.utc).astimezone() if t.tzinfo is None else t.astimezone()
+    today = datetime.now().astimezone().date()
+    hm = local.strftime("%H:%M")
+    if local.date() == today:
+        return f"Today, {hm}"
+    if local.date() == today - timedelta(days=1):
+        return f"Yesterday, {hm}"
+    if local.year == today.year:
+        return f"{local.day} {local.strftime('%b')}, {hm}"
+    return f"{local.day} {local.strftime('%b %Y')}"
+
+
 templates.env.filters["minutes"] = fmt_minutes
+templates.env.filters["history_when"] = history_when
 templates.env.filters["qty"] = ing.fmt_qty
 templates.env.globals["is_header"] = ing.is_header
 templates.env.globals["header_text"] = ing.header_text
@@ -173,6 +188,21 @@ def save_image(data: bytes) -> str:
     name = f"{uuid.uuid4().hex}.jpg"
     img.save(config.UPLOAD_DIR / name, "JPEG", quality=85)
     return name
+
+
+def copy_image(name: str) -> str:
+    """A copy of an uploaded photo under a new name (so deleting one recipe keeps the other's photo)."""
+    if not name or "/" in name or ".." in name:
+        return ""
+    src = config.UPLOAD_DIR / name
+    if not src.is_file():
+        return ""
+    new = f"{uuid.uuid4().hex}{src.suffix}"
+    try:
+        (config.UPLOAD_DIR / new).write_bytes(src.read_bytes())
+    except OSError:
+        return ""
+    return new
 
 
 def delete_image(name: str) -> None:
@@ -524,7 +554,7 @@ def recipe_view(request: Request, rid: int, servings: int | None = None, piece_w
             "in_meals": in_meals(db, r), "ai_ready": bool(ai_settings(db)[0]),
             "review": review, "notes_at": kitchen.notes_at(review),
             "marks": kitchen.marks(review, r, scaled=factor != 1),
-            "twists": recipe_twists(db, r), "versions": recipe_versions(db, r)}, user=user)
+            "twists": recipe_twists(db, r), "version_count": version_count(db, r)}, user=user)
 
 
 def in_meals(db, r: Recipe) -> list[Recipe]:
@@ -561,9 +591,9 @@ def recipe_edit(request: Request, rid: int):
 async def recipe_update(request: Request, rid: int):
     form = await read_form(request)
     with db_session() as db:
-        current_user(request, db)
+        user = current_user(request, db)
         r = recipe_or_404(db, rid)
-        with recipe_change(db, r, "Before editing"):
+        with recipe_change(db, r, "Edited", "edit", user):
             apply_form(db, r, form)
             await apply_image(r, form)
         db.commit()
@@ -798,9 +828,9 @@ def recipe_twists(db, r: Recipe) -> list[Twist]:
     return [t for t in ts if t.variation_id or t.basis == b]
 
 
-def recipe_versions(db, r: Recipe) -> list[RecipeVersion]:
-    return list(db.scalars(select(RecipeVersion).where(RecipeVersion.recipe_id == r.id)
-                           .order_by(RecipeVersion.id.desc()).limit(20)))
+def version_count(db, r: Recipe) -> int:
+    """Number of versions in History (the first version + one per change)."""
+    return 1 + (db.scalar(select(func.count(RecipeVersion.id)).where(RecipeVersion.recipe_id == r.id)) or 0)
 
 
 def suggestible(r: Recipe) -> None:
@@ -908,7 +938,7 @@ async def review_apply(request: Request, rid: int):
             db.commit()
             flash(request, f"Saved as “{v.title}”. Your original is unchanged.")
             return go(f"/recipes/{v.id}")
-        db.add(kitchen.snapshot(r, f"Before kitchen review: {titles}"))
+        db.add(kitchen.snapshot(r, f"Kitchen review: {titles}", "review", user))
         kitchen.set_lines(r, new_ings, new_steps)
         drop_stale_suggestions(db, r)
         db.commit()
@@ -1003,13 +1033,13 @@ async def twist_save(request: Request, tid: int):
 async def twist_apply(request: Request, tid: int):
     await read_form(request)
     with db_session() as db:
-        current_user(request, db)
+        user = current_user(request, db)
         t = twist_or_404(db, tid)
         r = t.recipe
         if t.variation_id or not kitchen.twist_valid(t):
             raise HTTPException(409, "This twist can't be applied any more.")
         _, _, new_ings, new_steps = kitchen.compare(r, kitchen.twist_edits(t))
-        db.add(kitchen.snapshot(r, f"Before the twist “{t.title}”"))
+        db.add(kitchen.snapshot(r, f"Twist: {t.title}", "twist", user))
         kitchen.set_lines(r, new_ings, new_steps)
         if t.minutes_delta:
             if r.cook_minutes is not None or r.prep_minutes is None:
@@ -1036,24 +1066,69 @@ async def twist_delete(request: Request, tid: int):
     return go(f"/recipes/{rid}#twists")
 
 
-@app.post("/versions/{vid}/restore")
-async def version_restore(request: Request, vid: int):
-    await read_form(request)
+# ---------------------------------------------------------------- history
+
+CMP_MODES = ("since", "change", "clean")
+
+
+@app.get("/recipes/{rid}/history", response_class=HTMLResponse)
+def recipe_history(request: Request, rid: int, v: int | None = None, show: str = ""):
     with db_session() as db:
-        current_user(request, db)
-        ver = db.get(RecipeVersion, vid)
-        if not ver:
-            raise HTTPException(404, "That version doesn't exist any more.")
-        r = recipe_or_404(db, ver.recipe_id)
-        old_basis = kitchen.basis(r)
-        db.add(kitchen.snapshot(r, "Before restoring an older version"))
-        for f in kitchen.VERSION_FIELDS:
-            setattr(r, f, getattr(ver, f))
-        if kitchen.basis(r) != old_basis:
-            drop_stale_suggestions(db, r)
+        user = current_user(request, db)
+        r = recipe_or_404(db, rid)
+        if r.kind == "meal":
+            raise HTTPException(400, "Meals don't keep a history. Open one of the meal's dishes.")
+        vs = history.versions(db, r)
+        n = len(vs)
+        sel = vs[min(max(v, 1), n) - 1] if v else (vs[-2] if n > 1 else vs[-1])
+        if show not in CMP_MODES:
+            show = "change" if sel.current else "since"
+        if show == "change" and sel.number == 1:
+            show = "clean"
+        if show == "since" and sel.current:
+            show = "clean"
+        if show == "since":
+            view = history.tracked(r, sel.content, vs[-1].content)
+        elif show == "change":
+            view = history.tracked(r, vs[sel.number - 2].content, sel.content)
+        else:
+            view = history.tracked(r, sel.content, None)
+        later = vs[sel.number - 1:]          # this version and the ones after it
+        changed_by = list(dict.fromkeys(x.badge[0] for x in vs if x.source in ("review", "twist", "claude")
+                                         or (x.source == "edit" and x.who)))
+        copy_title = f"{sel.content['title'] or r.title} (version {sel.number})"
+        return render(request, "history.html", {
+            "r": r, "versions": list(reversed(vs)), "sel": sel, "view": view, "show": show, "count": n,
+            "later": later, "copy_title": copy_title, "changed_by": changed_by}, user=user)
+
+
+@app.post("/recipes/{rid}/history/{num}")
+async def history_use(request: Request, rid: int, num: int):
+    form = await read_form(request)
+    with db_session() as db:
+        user = current_user(request, db)
+        r = recipe_or_404(db, rid)
+        vs = history.versions(db, r)
+        if not 1 <= num <= len(vs):
+            raise HTTPException(404, "That version doesn't exist.")
+        ver = vs[num - 1]
+        if form.get("action") == "copy":
+            c = ver.content
+            new = Recipe(title=(form.get("title") or "").strip()[:300] or f"{c['title'] or r.title} (version {num})",
+                         tags=r.tags, source_url=r.source_url, kind=r.kind, created_by_id=user.id,
+                         variation_of_id=r.id, image=copy_image(r.image),
+                         **{f: val for f, val in c.items() if f != "title"})
+            new.cookbooks = list(r.cookbooks)
+            db.add(new)
+            db.commit()
+            flash(request, f"Created “{new.title}” from version {num}. “{r.title}” is unchanged.")
+            return go(f"/recipes/{new.id}")
+        if ver.current:
+            flash(request, "That is already the current version.")
+            return go(f"/recipes/{rid}/history")
+        history.roll_back(db, r, ver, user)
         db.commit()
-        rid = r.id
-    flash(request, "Restored. The version you replaced is in History too.")
+    flash(request, f"Rolled back to version {num}. The version you replaced is kept in History, so you can undo this.")
     return go(f"/recipes/{rid}")
 
 

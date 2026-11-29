@@ -183,11 +183,15 @@ class Twist(Base):
 
 
 class RecipeVersion(Base):
-    """A recipe's content before a change (edit form, applied review or twist), for History / restore."""
+    """A recipe's content just before a change, plus what that change was: reason (shown as "what"), source
+    (edit | review | twist | claude | restore; '' for rows from before v1.8) and who made it. History reads the
+    rows in order: the content after change k is row k+1's content, or the recipe itself for the newest one."""
     __tablename__ = "recipe_versions"
     id: Mapped[int] = mapped_column(primary_key=True)
     recipe_id: Mapped[int] = mapped_column(ForeignKey("recipes.id", ondelete="CASCADE"), index=True)
     reason: Mapped[str] = mapped_column(String(200), default="")
+    source: Mapped[str] = mapped_column(String(20), default="", server_default="")
+    author_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     title: Mapped[str] = mapped_column(String(300), default="")
     description: Mapped[str] = mapped_column(Text, default="")
     servings: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -198,6 +202,8 @@ class RecipeVersion(Base):
     notes: Mapped[str] = mapped_column(Text, default="")
     bread: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+    author: Mapped["User | None"] = relationship()
 
 
 class Cookbook(Base):
@@ -315,6 +321,10 @@ NEW_COLUMNS = {
         "bread": "TEXT NOT NULL DEFAULT ''",
         "serve_at": "VARCHAR(5) NOT NULL DEFAULT ''",
         "variation_of_id": "INTEGER REFERENCES recipes(id) ON DELETE SET NULL",
+    },
+    "recipe_versions": {
+        "source": "VARCHAR(20) NOT NULL DEFAULT ''",
+        "author_id": "INTEGER REFERENCES users(id) ON DELETE SET NULL",
     },
 }
 
