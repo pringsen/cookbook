@@ -43,12 +43,12 @@
   </div>
   <p class="muted small cmpfoot">
     {% if mode == 'review' %}
-      “Update my recipe” keeps the old version under Earlier versions, one click to restore. “Save as a copy” creates
+      “Update my recipe” keeps the old version in History, where you can roll back to it. “Save as a copy” creates
       “{{ r.title }} (improved)” and leaves this one as it is.
     {% else %}
       {% if t.minutes_delta %}Time {{ 'goes up' if t.minutes_delta > 0 else 'goes down' }} by about {{ t.minutes_delta|abs }} minutes. {% endif %}
       “Save as a variation” creates its own recipe, linked to this one. “Apply to my recipe” changes this one and keeps
-      the old version under Earlier versions.
+      the old version in History.
     {% endif %}
   </p>
 </article>

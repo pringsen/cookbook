@@ -301,8 +301,10 @@ VERSION_FIELDS = ("title", "description", "servings", "prep_minutes", "cook_minu
                   "instructions", "notes", "bread")
 
 
-def snapshot(r: Recipe, reason: str) -> RecipeVersion:
-    return RecipeVersion(recipe_id=r.id, reason=reason[:200], **{f: getattr(r, f) for f in VERSION_FIELDS})
+def snapshot(r: Recipe, reason: str, source: str = "", author=None) -> RecipeVersion:
+    """The recipe's content right now, labelled with the change that is about to happen (see RecipeVersion)."""
+    return RecipeVersion(recipe_id=r.id, reason=reason[:200], source=source,
+                         author_id=getattr(author, "id", None), **{f: getattr(r, f) for f in VERSION_FIELDS})
 
 
 def content_key(r: Recipe) -> tuple:

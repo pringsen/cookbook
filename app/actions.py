@@ -61,10 +61,11 @@ def drop_stale_suggestions(db, r: Recipe) -> None:
 
 
 @contextmanager
-def recipe_change(db, r: Recipe, reason: str):
+def recipe_change(db, r: Recipe, reason: str, source: str = "edit", author=None):
     """Wrap a change to a recipe: afterwards, if the content changed, the version from before is kept in
-    History (restorable), and review notes / twists made for the old lines are dropped."""
-    before, old_basis = kitchen.snapshot(r, reason), kitchen.basis(r)
+    History (restorable) with what changed, where from and by whom, and review notes / twists made for the
+    old lines are dropped."""
+    before, old_basis = kitchen.snapshot(r, reason, source, author), kitchen.basis(r)
     yield
     db.flush()
     if kitchen.content_key(r) != tuple(getattr(before, f) for f in kitchen.VERSION_FIELDS):

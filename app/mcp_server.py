@@ -380,7 +380,8 @@ def t_get_many(ctx: Ctx, a):
 
 @tool("get_recipe_history", "Recipe history",
       "Earlier versions of a recipe (kept before every edit, applied review or twist), newest first, with "
-      "their ingredients and steps. Restore one with restore_recipe_version.",
+      "their ingredients and steps. Each one is the content just before the change named in 'reason', made by "
+      "'changed_by' via 'source' (edit, review, twist, claude, restore). Restore one with restore_recipe_version.",
       {"recipe_id": ID, "limit": S("integer", "Default 10")}, ["recipe_id"])
 def t_history(ctx: Ctx, a):
     r = _recipe(ctx, a["recipe_id"])
@@ -388,6 +389,7 @@ def t_history(ctx: Ctx, a):
                         .order_by(RecipeVersion.id.desc()).limit(_int(a, "limit", 10, 1, 50)))
     return {"recipe_id": r.id, "title": r.title, "versions": [{
         "version_id": v.id, "saved_at": v.created_at.isoformat() if v.created_at else None, "reason": v.reason,
+        "changed_by": (v.author.name if v.author else None), "source": v.source or None,
         "title": v.title, "servings": v.servings, "ingredients": ing.lines(v.ingredients),
         "steps": ing.lines(v.instructions), "notes": v.notes} for v in vs]}
 
@@ -463,7 +465,7 @@ def t_create(ctx: Ctx, a):
 def t_update(ctx: Ctx, a):
     r = _recipe(ctx, a["recipe_id"])
     note = str(a.get("change_note") or "").strip()
-    with recipe_change(ctx.db, r, "Before a change by Claude" + (f": {note}" if note else "")):
+    with recipe_change(ctx.db, r, note or "Changed from Claude", "claude", ctx.user):
         apply_fields(ctx, r, {k: v for k, v in a.items() if k not in ("recipe_id", "change_note")})
     ctx.db.commit()
     return {"updated": True, "recipe": full(ctx, r)}
@@ -491,7 +493,7 @@ def t_edit_lines(ctx: Ctx, a):
                         "bread recipe). Nothing was changed. Call get_recipe to see the current line numbers.")
     ie, se = kitchen.split(edits)
     note = str(a.get("change_note") or "").strip()
-    with recipe_change(ctx.db, r, "Before a change by Claude" + (f": {note}" if note else "")):
+    with recipe_change(ctx.db, r, note or "Changed from Claude", "claude", ctx.user):
         kitchen.set_lines(r, [l.text for l in kitchen.apply_edits(kitchen.ingredient_lines(r), ie)],
                           [l.text for l in kitchen.apply_edits(r.steps, se)])
     ctx.db.commit()
@@ -506,7 +508,7 @@ def t_restore(ctx: Ctx, a):
     if not ver:
         raise ToolError("That version doesn't exist.")
     r = _recipe(ctx, ver.recipe_id)
-    with recipe_change(ctx.db, r, "Before restoring an older version (Claude)"):
+    with recipe_change(ctx.db, r, "Rolled back to an earlier version", "claude", ctx.user):
         for f in kitchen.VERSION_FIELDS:
             setattr(r, f, getattr(ver, f))
     ctx.db.commit()

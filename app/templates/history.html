@@ -1,0 +1,107 @@
+{% extends "base.html" %}
+{% block title %}History · {{ r.title }}{% endblock %}
+{% macro badge(v) %}{% set b = v.badge %}<span class="src {{ b[2] }}"><i>{{ b[1] }}</i>{{ b[0] }}</span>{% endmacro %}
+{% macro when(v) %}{{ v.when|history_when if v.when else '' }}{% endmacro %}
+{% block content %}
+<article class="history">
+  <p class="muted small back"><a href="/recipes/{{ r.id }}">← {{ r.title }}</a></p>
+  <h1>History</h1>
+  <p class="lead">{{ count }} version{{ 's' if count != 1 }}{% if changed_by %} · changed by {{ changed_by|join(', ') }}{% endif %}</p>
+
+  <div class="hgrid">
+    <ol class="vlist">
+      {% for v in versions %}
+      <li class="{{ 'on' if v.number == sel.number }}">
+        <a href="?v={{ v.number }}">
+          <span class="vw"><span>{{ when(v) }}</span>{% if v.current %}<span class="pill">Current</span>{% else %}<span class="vn">v{{ v.number }}</span>{% endif %}</span>
+          <span class="vt">{{ v.what }}</span>
+          {{ badge(v) }}
+          {% if v.changes %}<span class="vc">{% for c in v.changes[:2] %}<span>{{ c }}</span>{% endfor %}</span>{% endif %}
+        </a>
+      </li>
+      {% endfor %}
+    </ol>
+
+    <div class="vview">
+      <div class="vbar">
+        <div>
+          <p class="vkick">Version {{ sel.number }} of {{ count }}{% if sel.when %} · {{ when(sel) }}{% endif %}{% if sel.who %} · {{ sel.who }}{% endif %}</p>
+          <h2>{{ sel.what }}</h2>
+        </div>
+        <div class="vacts noprint">
+          {% if sel.current %}
+          <span class="muted small">This is the recipe as it is now.</span>
+          {% else %}
+          <a class="btn" href="#use-copy">New recipe from this version</a>
+          <a class="btn primary" href="#use">↺ Roll back to this version</a>
+          {% endif %}
+        </div>
+      </div>
+
+      <div class="vshow noprint">
+        <span>Show:</span>
+        <span class="seg">
+          {% if sel.number > 1 %}<a class="{{ 'on' if show == 'change' }}" href="?v={{ sel.number }}&show=change">What this change did</a>{% endif %}
+          {% if not sel.current %}<a class="{{ 'on' if show == 'since' }}" href="?v={{ sel.number }}&show=since">Changes since, up to today</a>{% endif %}
+          <a class="{{ 'on' if show == 'clean' }}" href="?v={{ sel.number }}&show=clean">Just this version</a>
+        </span>
+      </div>
+      {% if show != 'clean' and not view.changed %}<p class="muted small">No differences in the ingredients, steps or details{% if show == 'since' %} since this version{% endif %}.</p>{% endif %}
+
+      <div class="vrecipe">
+        <h3 class="vtitle">{{ view.title }}</h3>
+        {% if sel.content.description or view.description %}<p class="vdesc">{{ view.description }}</p>{% endif %}
+        <p class="vmeta">
+          <span>Serves <b>{{ view.servings or '–' }}</b></span>
+          <span>Prep <b>{{ view.prep or '–' }}</b> min</span>
+          <span>Cook <b>{{ view.cook or '–' }}</b> min</span>
+        </p>
+        <div class="vcols">
+          <div>
+            <h4>Ingredients</h4>
+            <ul class="vings">{% for l in view.ingredients %}<li>{{ l }}</li>{% else %}<li class="muted">No ingredients.</li>{% endfor %}</ul>
+          </div>
+          <div>
+            <h4>Method</h4>
+            <ol class="vsteps">{% for l in view.steps %}<li>{{ l }}</li>{% else %}<li class="muted">No steps.</li>{% endfor %}</ol>
+            {% if view.notes %}<h4>Notes</h4><ul class="vnotes">{% for l in view.notes %}<li>{{ l }}</li>{% endfor %}</ul>{% endif %}
+          </div>
+        </div>
+        {% if show == 'since' %}
+        <p class="legend"><span><del>struck out</del> is in this version, removed later</span><span><ins>marked</ins> was added later</span></p>
+        {% elif show == 'change' %}
+        <p class="legend"><span><del>struck out</del> was removed by this change</span><span><ins>marked</ins> was added by it</span></p>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+</article>
+
+{% if not sel.current %}
+{# The choice: a :target overlay, so it works without JavaScript. #}
+{% for target, copy_first in (('use', False), ('use-copy', True)) %}
+<div class="hmodal" id="{{ target }}">
+  <a class="hscrim" href="#" aria-label="Close"></a>
+  <form method="post" action="/recipes/{{ r.id }}/history/{{ sel.number }}" class="hbox">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <p class="vkick">Version {{ sel.number }}{% if sel.when %} · {{ when(sel) }}{% endif %}</p>
+    <h3>What should happen with this version?</h3>
+    {% if later|length > 1 %}<p class="muted small">It is missing {{ later|length - 1 }} later change{{ 's' if later|length - 1 != 1 }}: {% for x in later[1:] %}“{{ x.what }}”{{ ', ' if not loop.last }}{% endfor %}.</p>{% endif %}
+    <label class="opt"><input type="radio" name="action" value="rollback" {{ 'checked' if not copy_first }}>
+      <b>Roll back “{{ r.title }}”</b>
+      <span>The recipe goes back to this version, in the same place, with the same cookbooks, plans and cooking log. Today’s version is kept as version {{ count + 1 }} in History, so you can undo this.</span>
+    </label>
+    <label class="opt"><input type="radio" name="action" value="copy" {{ 'checked' if copy_first }}>
+      <b>Create a new recipe from it</b>
+      <span>“{{ r.title }}” stays as it is. The new recipe is linked to it as a variation and gets a copy of the photo.</span>
+      <span class="fld">Name <input type="text" name="title" value="{{ copy_title }}" maxlength="300"></span>
+    </label>
+    <div class="hacts">
+      <a class="btn" href="#">Cancel</a>
+      <button class="btn primary"><span class="l-rb">↺ Roll back</span><span class="l-cp">Create recipe</span></button>
+    </div>
+  </form>
+</div>
+{% endfor %}
+{% endif %}
+{% endblock %}
