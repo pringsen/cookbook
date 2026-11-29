@@ -6,6 +6,7 @@ import secrets
 import uuid
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
@@ -17,11 +18,12 @@ from sqlalchemy import func, or_, select
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import ai, bread, config, importer, kitchen, meals
+from . import ai, bread, config, importer, kitchen, meals, oauth
+from .actions import add_recipe_to_shopping, add_to_shopping, drop_stale_suggestions, recipe_change
 from . import ingredients as ing
 from .auth import hash_password, verify_password
 from .db import (
-    ROLES, CookLog, Cookbook, MealPart, MealPlan, Pairing, Recipe, RecipeReview, RecipeVersion, SessionLocal,
+    ROLES, ApiToken, CookLog, Cookbook, MealPart, MealPlan, Pairing, Recipe, RecipeReview, RecipeVersion, SessionLocal,
     ShoppingItem, Twist, User,
     get_setting, init_db, set_setting,
 )
@@ -191,25 +193,6 @@ def week_start(d: date) -> date:
     return d - timedelta(days=d.weekday())
 
 
-def add_to_shopping(db, line: str, factor: float = 1.0, note: str = "") -> None:
-    if ing.is_header(line):
-        return
-    p = ing.parse(line)
-    qty, unit = ing.to_base(p.quantity * factor if p.quantity is not None else None, p.unit)
-    key = ing.normalize_name(p.name)
-    existing = db.scalars(select(ShoppingItem).where(ShoppingItem.checked.is_(False))).all()
-    for item in existing:
-        if ing.normalize_name(item.name) == key and item.unit == unit and \
-                (item.quantity is None) == (qty is None):
-            if qty is not None:
-                item.quantity = (item.quantity or 0) + qty
-            if note and note not in item.note:
-                item.note = f"{item.note}, {note}" if item.note else note
-            return
-    pos = (db.scalar(select(func.max(ShoppingItem.position))) or 0) + 1
-    db.add(ShoppingItem(name=p.name, quantity=qty, unit=unit, note=note, position=pos))
-
-
 # ---------------------------------------------------------------- auth
 
 @app.get("/healthz")
@@ -259,13 +242,46 @@ async def login_submit(request: Request):
     nxt = str(form.get("next") or "/")
     if not nxt.startswith("/") or nxt.startswith("//"):
         nxt = "/"
+    username = str(form.get("username", "")).strip().lower()
+    ip = request.client.host if request.client else "?"
+    if login_blocked(ip, username):
+        flash(request, "Too many wrong passwords. Wait 15 minutes and try again.", "error")
+        return go("/login?next=" + quote(nxt, safe=""))
     with db_session() as db:
-        u = db.scalar(select(User).where(User.username == str(form.get("username", "")).strip().lower()))
+        u = db.scalar(select(User).where(User.username == username))
         if not u or not verify_password(str(form.get("password", "")), u.password_hash):
+            login_failed(ip, username)
             flash(request, "Wrong username or password.", "error")
-            return go("/login?next=" + nxt)
+            return go("/login?next=" + quote(nxt, safe=""))
         request.session["uid"] = u.id
     return go(nxt)
+
+
+# Wrong passwords per address and per username in the last 15 minutes. Matters once the app is reachable
+# from the internet (Claude connector). In memory: a restart resets it.
+_FAILS: dict[str, list[float]] = {}
+FAIL_WINDOW, FAIL_LIMIT_IP, FAIL_LIMIT_USER = 15 * 60, 10, 30
+
+
+def _recent(key: str) -> list[float]:
+    import time
+    cutoff = time.time() - FAIL_WINDOW
+    hits = [t for t in _FAILS.get(key, []) if t > cutoff]
+    if hits:
+        _FAILS[key] = hits
+    else:
+        _FAILS.pop(key, None)
+    return hits
+
+
+def login_blocked(ip: str, username: str) -> bool:
+    return len(_recent("ip:" + ip)) >= FAIL_LIMIT_IP or len(_recent("user:" + username)) >= FAIL_LIMIT_USER
+
+
+def login_failed(ip: str, username: str) -> None:
+    import time
+    for key in ("ip:" + ip, "user:" + username):
+        _FAILS.setdefault(key, []).append(time.time())
 
 
 @app.post("/logout")
@@ -547,13 +563,9 @@ async def recipe_update(request: Request, rid: int):
     with db_session() as db:
         current_user(request, db)
         r = recipe_or_404(db, rid)
-        before, old_basis = kitchen.snapshot(r, "Before editing"), kitchen.basis(r)
-        apply_form(db, r, form)
-        await apply_image(r, form)
-        if kitchen.content_key(r) != tuple(getattr(before, f) for f in kitchen.VERSION_FIELDS):
-            db.add(before)
-        if r.kind != "meal" and kitchen.basis(r) != old_basis:
-            drop_stale_suggestions(db, r)
+        with recipe_change(db, r, "Before editing"):
+            apply_form(db, r, form)
+            await apply_image(r, form)
         db.commit()
         flash(request, "Changes saved.")
         return go(f"/recipes/{r.id}")
@@ -789,14 +801,6 @@ def recipe_twists(db, r: Recipe) -> list[Twist]:
 def recipe_versions(db, r: Recipe) -> list[RecipeVersion]:
     return list(db.scalars(select(RecipeVersion).where(RecipeVersion.recipe_id == r.id)
                            .order_by(RecipeVersion.id.desc()).limit(20)))
-
-
-def drop_stale_suggestions(db, r: Recipe) -> None:
-    """The lines changed: review notes and unsaved twists no longer line up, so remove them."""
-    for rv in db.scalars(select(RecipeReview).where(RecipeReview.recipe_id == r.id)):
-        db.delete(rv)
-    for t in db.scalars(select(Twist).where(Twist.recipe_id == r.id, Twist.variation_id.is_(None))):
-        db.delete(t)
 
 
 def suggestible(r: Recipe) -> None:
@@ -1383,21 +1387,7 @@ async def planner_shopping(request: Request):
         ws = week_start(to_date(form.get("week"), date.today()))
         entries = db.scalars(select(MealPlan).where(MealPlan.day >= ws, MealPlan.day < ws + timedelta(days=7),
                                                     MealPlan.recipe_id.is_not(None))).all()
-        n = 0
-        for e in entries:
-            r = e.recipe
-            if r.kind == "meal":
-                for c in meals.chapters(r, e.servings):
-                    for line in c.lines:
-                        if not ing.is_header(line):
-                            add_to_shopping(db, line, 1.0, f"{r.title} · {c.r.title}")
-                            n += 1
-                continue
-            factor = e.servings / r.servings if e.servings and r.servings else 1.0
-            for line in ing.lines(r.ingredients):
-                if not ing.is_header(line):
-                    add_to_shopping(db, line, factor, r.title)
-                    n += 1
+        n = sum(add_recipe_to_shopping(db, e.recipe, e.servings) for e in entries)
         db.commit()
     flash(request, f"Added ingredients from {len(entries)} planned meal{'s' if len(entries) != 1 else ''} "
                    f"to the shopping list ({n} lines, duplicates merged).")
@@ -1481,14 +1471,64 @@ def shopping_text(request: Request):
 def settings_page(request: Request):
     with db_session() as db:
         user = current_user(request, db)
-        key, model = ai_settings(db)
-        users = db.scalars(select(User).order_by(User.username)).all() if user.is_admin else []
-        return render(request, "settings.html", {
-            "has_key": bool(key), "key_from_env": bool(config.ANTHROPIC_API_KEY),
-            "key_hint": (key[:7] + "…" + key[-4:]) if len(key) > 12 else "",
-            "model": model, "model_from_env": bool(config.AI_MODEL), "default_model": config.DEFAULT_AI_MODEL,
-            "users": users, "kiosk_token": get_setting(db, "kiosk_token") if user.is_admin else "",
-            "base_url": str(request.base_url).rstrip("/")}, user=user)
+        return render(request, "settings.html", settings_context(request, db, user), user=user)
+
+
+def settings_context(request: Request, db, user: User) -> dict:
+    key, model = ai_settings(db)
+    users = db.scalars(select(User).order_by(User.username)).all() if user.is_admin else []
+    return {
+        "has_key": bool(key), "key_from_env": bool(config.ANTHROPIC_API_KEY),
+        "key_hint": (key[:7] + "…" + key[-4:]) if len(key) > 12 else "",
+        "model": model, "model_from_env": bool(config.AI_MODEL), "default_model": config.DEFAULT_AI_MODEL,
+        "users": users, "kiosk_token": get_setting(db, "kiosk_token") if user.is_admin else "",
+        "base_url": str(request.base_url).rstrip("/"),
+        "mcp_enabled": config.MCP_ENABLED, "mcp_url": oauth.resource_url(request),
+        "connections": connections(db, user)}
+
+
+def connections(db, user: User) -> list[dict]:
+    """The Claude connector access of this person: one row per connected app (OAuth grant) or personal token."""
+    rows: dict[str, dict] = {}
+    for t in db.scalars(select(ApiToken).where(ApiToken.user_id == user.id).order_by(ApiToken.id)):
+        row = rows.setdefault(t.grant, {"grant": t.grant, "kind": "personal" if t.kind == "personal" else "app",
+                                        "name": t.name, "hint": t.hint if t.kind == "personal" else "",
+                                        "write": oauth.SCOPE_WRITE in t.scope.split(),
+                                        "created": t.created_at, "last_used": None})
+        if t.last_used_at and (not row["last_used"] or t.last_used_at > row["last_used"]):
+            row["last_used"] = t.last_used_at
+        if t.created_at and row["created"] and t.created_at < row["created"]:
+            row["created"] = t.created_at
+    return list(rows.values())
+
+
+@app.post("/settings/tokens/new")
+async def settings_token_new(request: Request):
+    form = await read_form(request)
+    with db_session() as db:
+        user = current_user(request, db)
+        name = str(form.get("name", "")).strip()[:200] or "Personal token"
+        scope = oauth.SCOPE_READ + (" " + oauth.SCOPE_WRITE if form.get("write") else "")
+        raw = oauth.new_token(db, user.id, "personal", "p_" + secrets.token_urlsafe(12), scope, name=name)
+        db.commit()
+        # Shown once on this page and never stored in readable form, so it is not put in the session cookie.
+        ctx = settings_context(request, db, user)
+        ctx["new_token"] = raw
+        return render(request, "settings.html", ctx, user=user)
+
+
+@app.post("/settings/tokens/{grant}/revoke")
+async def settings_token_revoke(request: Request, grant: str):
+    await read_form(request)
+    with db_session() as db:
+        user = current_user(request, db)
+        n = 0
+        for t in db.scalars(select(ApiToken).where(ApiToken.grant == grant, ApiToken.user_id == user.id)):
+            db.delete(t)
+            n += 1
+        db.commit()
+    flash(request, "Disconnected." if n else "That access was already removed.")
+    return go("/settings#claude")
 
 
 @app.post("/settings/ai")
@@ -1741,3 +1781,35 @@ def levain_calculator(request: Request, target: float = 45, s: float = 1, w: flo
         b = bread.levain_build(target, s, w, f, h)
         return render(request, "levain.html", {"b": b, "target": target, "s": s, "w": w, "f": f, "h": h},
                       user=user)
+
+
+# ---------------------------------------------------------------- Claude connector (MCP + OAuth)
+
+from . import mcp_server  # noqa: E402
+
+app.include_router(oauth.router)
+app.include_router(mcp_server.router)
+
+# Machine endpoints for MCP clients may be called from other origins (e.g. a browser-based MCP client).
+# They use bearer tokens, never the session cookie, so allowing any origin does not expose the web app.
+CORS_PATHS = ("/mcp", "/oauth/token", "/oauth/register", "/oauth/revoke", "/token", "/register")
+CORS_HEADERS = {
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
+    "Access-Control-Allow-Headers": "Authorization, Content-Type, Accept, Mcp-Session-Id, Mcp-Protocol-Version, "
+                                    "Last-Event-ID",
+    "Access-Control-Expose-Headers": "WWW-Authenticate, Mcp-Session-Id",
+    "Access-Control-Max-Age": "86400",
+}
+
+
+@app.middleware("http")
+async def _mcp_cors(request: Request, call_next):
+    path = request.url.path
+    if path not in CORS_PATHS and not path.startswith("/.well-known/"):
+        return await call_next(request)
+    if request.method == "OPTIONS":
+        return Response(status_code=204, headers=CORS_HEADERS)
+    response = await call_next(request)
+    response.headers.update(CORS_HEADERS)
+    return response

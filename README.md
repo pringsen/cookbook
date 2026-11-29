@@ -11,9 +11,10 @@ This README is two things at once:
    > (tech stack, data model, routes, business rules, AI integration, Docker/TrueNAS deployment). Keep the
    > file layout. When done, run the acceptance tests in section 13 against the Docker Compose stack.
 
-Version described: **1.5** (November 2026): book-like design, tablet mode, e-paper mode, cook mode, kitchen display,
+Version described: **1.7** (November 2026): book-like design, tablet mode, e-paper mode, cook mode, kitchen display,
 bread recipes with a baker's percentage calculator, sourdough levain calculator, e-paper whole-recipe view sized to the display,
-**meals made of several dishes** (main, sides…) with a game plan and "Serve with" ideas (your recipes and AI alternatives).
+**meals made of several dishes** (main, sides…) with a game plan and "Serve with" ideas (your recipes and AI alternatives),
+AI kitchen review and twists, and a **Claude connector** (remote MCP server with OAuth) to read and change the cookbook from Claude.
 
 ---
 
@@ -46,6 +47,7 @@ from desktop and phone browsers on the home network.
 | Tablet mode (iPad) | Per-device display mode with large touch targets, bigger text, ingredients pinned next to the steps, planner cards that fit portrait iPads. **Cook mode** shows one step at a time in large type with the ingredients alongside; swipe, arrow keys or big Back/Next buttons; the screen stays on (Wake Lock). |
 | E-paper mode | Per-device mode for e-ink readers and displays (Kindle, Kobo, PocketBook, Boox, reMarkable): pure black on white, no colours, shadows, photos in lists, animations or hover effects; thick borders; large serif/sans type. Cook mode shows the **whole recipe on one screen** (ingredients, levain build, method, notes) as one text flow in columns: the bigger the display, the more columns and the larger the type (Kindle portrait: 1 column, 10" panel: 2–3, 13" landscape: 3–4). "One step at a time" switches to the paged mode (plain links, works without JavaScript). On screens ≥ 1100 px wide the recipe page's method also flows into columns. |
 | Kitchen display | Read-only `/kitchen` page for a wall tablet or e-paper screen: today's and the next days' meals, the shopping list, recently cooked dishes and, where the screen has room, today's recipe in full ("Cooking today"). On e-paper it shows as many days as fit (3 / 5 / 7 by screen size); auto-refresh every 15 min. Opened with a secret display link (no login) that an admin creates or revokes in Settings. |
+| Claude connector (MCP) | A remote MCP server at `/mcp` (streamable HTTP) so the household can use the cookbook from Claude (claude.ai web, desktop and phone apps, Claude Code) as a custom connector. Sign-in is OAuth 2.1 against the cookbook's own accounts: Claude registers itself, the person signs in and presses **Allow** (with an "Allow changes" switch for read-only access). Fallback: personal access tokens from Settings (`Authorization: Bearer cbk_…` or `?token=cbk_…`). 22 tools: overview, search, full recipes (scaled), history, cooking log, meal plan, shopping list; create / update recipes and meals, precise line edits, restore versions, cookbooks, log cooked, plan / move / remove meals, shopping list add / from recipe / from plan / tick / remove. Recipe changes go through the same path as the edit form, so the earlier version is kept under Earlier versions. Recipes can't be deleted through it. Settings › Claude connector shows the URL, connected apps and tokens (disconnect any). |
 | Settings | Anthropic API key and model (admin only; env vars override), people, password, JSON export. |
 | Backup | `/export.json` download of all recipes, cookbooks and calendar entries; dataset snapshots on TrueNAS. |
 
@@ -112,6 +114,9 @@ cookbook/
     ├── bread.py               # baker's percentages + levain build (section 6.7)
     ├── meals.py               # meals: parts, game plan, serve-with ideas (section 6.6a)
     ├── kitchen.py             # kitchen review + twists: line edits, side-by-side diff, versions (6.6b)
+    ├── actions.py             # changes shared by web and MCP: shopping merge, recipe_change() versioning
+    ├── oauth.py               # OAuth 2.1 server for the Claude connector + bearer token check (6.8)
+    ├── mcp_server.py          # remote MCP server at /mcp: JSON-RPC, tool definitions (6.8)
     ├── main.py                # FastAPI app, all routes, helpers
     ├── static/  style.css, app.js, icon.svg,
     │            fonts/ (Newsreader + Inter woff2, OFL licences)
@@ -125,7 +130,7 @@ cookbook/
         _bread_lists.html (levain + final dough lists for cook mode), _levain_build.html, levain.html,
         meal.html (meal page), _serve_with.html (Serve with row), _part_row.html (meal editor row),
         _review.html (review verdict), _review_note.html (one note), _twists.html (Twists section),
-        compare.html (side-by-side preview for review and twists)
+        compare.html (side-by-side preview for review and twists), oauth_consent.html (connector Allow page)
 ```
 
 ---
@@ -141,6 +146,9 @@ cookbook/
 | `SECRET_KEY` | generated | If unset, a random `secrets.token_urlsafe(48)` is created once in `$DATA_DIR/.secret_key` (chmod 600) and reused. |
 | `SECURE_COOKIES` | `false` | `true` behind HTTPS. |
 | `TZ` | `UTC` | Container time zone; "today" uses local date. |
+| `PUBLIC_URL` | empty | Public HTTPS address, e.g. `https://cookbook.example.com`. Used in OAuth metadata and the connector URL. Empty = taken from each request (`Host` / `X-Forwarded-Proto`). |
+| `MCP_ENABLED` | `true` | `false` turns `/mcp` off (404). |
+| `MCP_REDIRECT_HOSTS` | empty | Extra hosts (comma separated) an OAuth client may redirect back to. Always allowed: `claude.ai`, `claude.com` (and subdomains), `localhost`, `127.0.0.1`. `*` allows any. |
 | `PUID` / `PGID` | `568` / `568` | User the app process runs as (TrueNAS `apps` user). Used by the entrypoint. |
 
 On start-up: create `DATA_DIR` and `DATA_DIR/uploads`; call `init_db()` with up to 30 retries, 2 s apart
@@ -199,6 +207,18 @@ variation) · `created_at`.
 **recipe_versions**: `id` · `recipe_id` FK recipes CASCADE indexed · `reason` str(200) (e.g. "Before editing",
 "Before kitchen review: …", "Before the twist “…”") · copies of `title`, `description`, `servings`, `prep_minutes`,
 `cook_minutes`, `ingredients`, `instructions`, `notes`, `bread` · `created_at`.
+
+**oauth_clients**: `id` · `client_id` str(80) unique (`cl_…`) · `secret_hash` str(64) (SHA-256; empty = public
+client) · `name` str(200) · `redirect_uris` text (JSON list) · `created_at`.
+
+**oauth_codes**: `id` · `code_hash` str(64) unique · `client_id` · `user_id` FK users CASCADE · `redirect_uri` ·
+`challenge` (PKCE S256) · `scope` · `expires_at` (10 min, UTC). Deleted on first use.
+
+**api_tokens**: `id` · `token_hash` str(64) unique (SHA-256 of the token; tokens are never stored readable) · `kind`
+`access|refresh|personal` · `grant` str(40) indexed (one OAuth connection = one grant `g_…`; a personal token has
+its own `p_…`) · `name` (client name or token name) · `hint` (last 4 chars, personal only) · `client_id` · `scope`
+(`cookbook:read` or `cookbook:read cookbook:write`) · `user_id` FK users CASCADE · `expires_at` null (UTC; access 8 h,
+refresh 90 days, personal never) · `last_used_at` (updated at most every 5 min) · `created_at`.
 
 **cookbooks**: `id` · `name` str(200) · `description` text · `color` str(20) default `#c2410c` · `created_at`.
 Relationship `recipes` ordered by title.
@@ -376,6 +396,66 @@ accepts `piece_weight` / `total` too, so a resized dough carries into it.
 
 ---
 
+### 6.8 Claude connector: MCP server and OAuth (`app/mcp_server.py`, `app/oauth.py`)
+
+**Transport.** Streamable HTTP, stateless: `POST /mcp` takes one JSON-RPC 2.0 message (or a list) and answers with
+`application/json` (notifications → 202, no body). No `Mcp-Session-Id`, no SSE: `GET` / `DELETE /mcp` → 405.
+Methods: `initialize` (echo the client's `protocolVersion` if it is one of 2025-11-25, 2025-06-18, 2025-03-26,
+2024-11-05, else the newest; capabilities `{tools: {listChanged: false}}`; `instructions` explain the data model),
+`ping`, `tools/list`, `tools/call`, empty `resources/list` / `prompts/list`. Tool results are one text item with
+JSON; problems the model can fix (unknown id, bread ingredients, missing cookbook) come back as `isError: true`
+with a plain sentence, and the transaction is rolled back. Every write call is logged (`cookbook.mcp`).
+
+**Auth.** Every `/mcp` request needs `Authorization: Bearer <token>` (or `?token=`). Without a valid one: 401 with
+`WWW-Authenticate: Bearer resource_metadata="<base>/.well-known/oauth-protected-resource/mcp"` (+ `error="invalid_token"`
+if one was sent). The session cookie is never accepted on `/mcp`. A token without `cookbook:write` lists only the
+read tools and gets `isError` for write tools.
+
+**OAuth 2.1** (the app is its own authorization server; issuer = `PUBLIC_URL` or the request's base URL):
+- `/.well-known/oauth-protected-resource[/mcp]` (RFC 9728): `resource` = `<base>/mcp`, `authorization_servers` = [issuer].
+- `/.well-known/oauth-authorization-server[/mcp]` (RFC 8414): endpoints below, `code` only, grants
+  `authorization_code` + `refresh_token`, PKCE `S256` only, client auth `none` / `client_secret_post` / `client_secret_basic`.
+- `POST /oauth/register` (alias `/register`, RFC 7591): JSON metadata; every redirect URI must be https (or http on
+  localhost) on an allowed host (see `MCP_REDIRECT_HOSTS`), else 400 `invalid_redirect_uri`. Returns `client_id`
+  (+ `client_secret` if a secret auth method was asked for).
+- `GET /oauth/authorize` (alias `/authorize`): unknown client or unregistered `redirect_uri` → error page (never a
+  redirect). Not signed in → `/login?next=<the full authorize URL, URL-encoded>`. Otherwise the consent page
+  `oauth_consent.html`: "Connect <client name>?", signed-in user, an "Allow changes" checkbox (checked unless only
+  `cookbook:read` was asked for), Allow / Cancel. `POST` (CSRF-checked) redirects to `redirect_uri?code=…&state=…`
+  or `error=access_denied`.
+- `POST /oauth/token` (alias `/token`): `authorization_code` checks code (single use, deleted even if a later check
+  fails), expiry, client, `redirect_uri`, PKCE verifier; returns `access_token` (8 h), `refresh_token` (90 days),
+  `scope`. `refresh_token` rotates: all tokens of the grant are replaced by a new pair.
+- `POST /oauth/revoke` (RFC 7009): removes the whole grant.
+- CORS `*` (with preflight) on `/mcp`, `/.well-known/*`, token/register/revoke only; these use bearer tokens, not cookies.
+
+**Settings › Claude connector** (`#claude`): the connector URL, "Connected" list (one row per grant or personal
+token: name, OAuth or "personal token …abcd", read only / read and change, last used, **disconnect**), and
+"Create a personal access token" (name, "Allow changes"). A new token (`cbk_` + 43 chars) is shown once in the
+page answering the POST (not via flash/session), with the `?token=` URL and the header form.
+
+**Tools** (annotations: `readOnlyHint` for reads, `destructiveHint` only for the two remove tools):
+
+| Tool | Does |
+|---|---|
+| `cookbook_overview` | counts by kind, favourites, never cooked, cookbooks with counts, tags with counts, 10 newest, 10 most cooked, open shopping items |
+| `search_recipes` | `query` (every word ILIKE in title/tags/ingredients/description/notes), `ingredient`, `tag`, `cookbook`, `kind`, `favorite`, `max_total_minutes`, `sort` (title/newest/rating/most_cooked/least_recently_cooked), `limit` ≤ 200, `offset`; summaries with times cooked and last cooked |
+| `get_recipe` / `get_recipes` (≤ 25) | everything: lines as written (1-based, as `edit_recipe_lines` expects), `scaled_ingredients` with `servings`, bread numbers, meal parts with scaled lines and game plan, serve-with, variations, recent cooking, URL |
+| `get_recipe_history` | versions newest first with content |
+| `get_cooking_log`, `get_meal_plan` (default today + 6 days), `get_shopping_list` | reads |
+| `create_recipe` | kind `standard` or `meal` (with `parts`), optional `variation_of`; all fields of `update_recipe` |
+| `update_recipe` | only passed fields change; lists replace; `cookbooks` by existing name; bread ingredients and meal ingredients refused; `change_note` goes into the version reason "Before a change by Claude: …" |
+| `edit_recipe_lines` | `edits` like the kitchen review format (`list`, `action` replace/insert_after/remove, `index`, `text`); all or nothing |
+| `restore_recipe_version` | like Restore in the app |
+| `create_cookbook`, `log_cooked`, `plan_meal`, `update_planned_meal` (cooked → calendar entry), `remove_planned_meal` | |
+| `add_to_shopping_list`, `add_recipe_to_shopping_list`, `add_meal_plan_to_shopping_list` (uncooked entries), `update_shopping_items`, `remove_shopping_items` | same merging as the web pages |
+
+Recipe changes use `actions.recipe_change(db, recipe, reason)` (also used by the edit form): snapshot before, keep it
+as a `recipe_versions` row if the content changed, drop stale review notes / unsaved twists.
+
+**Login throttle.** Because the app is reachable from the internet for the connector, `/login` refuses after
+10 wrong passwords per client address or 30 per username in 15 minutes (in memory).
+
 ## 7. Spec: AI integration (`app/ai.py`)
 
 - Key and model: env var wins, else Settings table, else model `claude-opus-5-5`.
@@ -487,6 +567,9 @@ session. Errors render `error.html` with code and friendly text.
 | GET `/shopping`, `/shopping.txt`; POST `/shopping/add`, `/{id}/toggle` (JSON if `x-requested-with: fetch`), `/{id}/delete`, `/shopping/clear` (`what=all` clears everything, else checked only) | shopping list |
 | GET `/settings`; POST `/settings/ai` (admin), `/settings/password`, `/settings/users/new` (admin), `/settings/users/{id}/delete` (admin, not self) | settings |
 | GET `/export.json` | download JSON backup |
+| POST `/settings/tokens/new` (`name`, `write`), `/settings/tokens/{grant}/revoke` | personal access tokens / disconnect an app (own only) |
+| POST `/mcp`; GET/DELETE `/mcp` → 405 | Claude connector (6.8) |
+| GET `/.well-known/oauth-protected-resource[/mcp]`, `/.well-known/oauth-authorization-server[/mcp]`; POST `/oauth/register`; GET/POST `/oauth/authorize`; POST `/oauth/token`, `/oauth/revoke` | OAuth for the connector (6.8) |
 | GET `/display/{standard|tablet|epaper}?next=/path` | set the per-device display mode cookie, redirect back |
 | GET `/recipes/{id}/cook?step=N&servings=S` (bread also `&piece_weight=G` or `&total=G`) | cook mode (step 0 = ingredients, 1..n = steps; out-of-range steps are clamped) |
 | GET `/kitchen?token=T&display=tablet|epaper&refresh=900&days=3` | kitchen display; allowed when signed in or with a valid token; invalid token → 403; no token and not signed in → login |
@@ -679,8 +762,12 @@ OCI labels (links the package to the repo), using `GITHUB_TOKEN` with `packages:
 
 ## 12. Security notes
 
-- Intended for a home network or behind a VPN / HTTPS reverse proxy. Not hardened for direct internet exposure
-  (no rate limiting on login, URL import can fetch any URL the server can reach).
+- Intended for a home network, a VPN, or HTTPS through Cloudflare Tunnel / a reverse proxy (needed for the Claude
+  connector). Login is throttled (6.8); URL import can still fetch any URL the server can reach, so it is only
+  available to signed-in users.
+- Claude connector: OAuth with PKCE S256 only, single-use 10-minute codes, rotating refresh tokens, redirect URIs
+  limited to Claude's hosts by default; codes and tokens are stored as SHA-256 hashes; `/mcp` never accepts the
+  session cookie; read-only connections are possible; every connection can be disconnected in Settings.
 - The kitchen display link contains a random token and works without login (read-only: meals, shopping list,
   recent calendar entries). Only admins can create, rotate or turn it off.
 - CSRF token on every POST; SameSite=Lax session cookie; scrypt password hashes; secret key kept in the data folder.
@@ -744,6 +831,14 @@ OCI labels (links the package to the repo), using `GITHUB_TOKEN` with `packages:
     Restore brings the old steps back and removes the unsaved twists. Starting a v1.5 database adds
     `recipes.variation_of_id` and the tables `recipe_reviews`, `twists`, `recipe_versions`.
 
+24. Claude connector: `POST /mcp` without a token → 401 with `resource_metadata`; the full OAuth flow (register with
+    `https://claude.ai/api/mcp/auth_callback`, authorize → login → consent → code, token with PKCE) works; a wrong
+    verifier fails and burns the code; registering `https://evil.example/cb` → 400. With the token: `initialize`,
+    22 tools listed; `edit_recipe_lines` changes a line and History has "Before a change by Claude: …";
+    `restore_recipe_version` brings it back; a meal can be created from parts; plan → shop for the plan → tick →
+    remove; marking a plan entry cooked logs it. Refresh rotates (old access and refresh tokens stop working). A
+    read-only personal token lists 8 tools and gets `isError` on writes; disconnecting it in Settings → 401.
+
 ---
 
 ## 14. Known limitations / ideas for later
@@ -757,5 +852,8 @@ OCI labels (links the package to the repo), using `GITHUB_TOKEN` with `packages:
   still dim (set Auto-Lock to "Never" while cooking, or use HTTPS via a reverse proxy).
 - Review and twist edits refer to line numbers; if the AI miscounts, an edit can land on the wrong line. The
   side-by-side preview is there to catch that before anything is saved.
+- The Claude connector has no server-initiated messages (no SSE stream); it isn't needed for tools. Recipes,
+  photos and bread formulas can't be deleted or uploaded through it. Only tested with a scripted client in the
+  build environment, not yet with claude.ai itself.
 - Photo import with a real API key and link import from real recipe sites were not exercised in the v1 test
   environment (no key, no outbound access); both are covered by mocked/sample tests.

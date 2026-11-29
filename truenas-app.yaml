@@ -35,6 +35,8 @@ services:
       PUID: "568"
       PGID: "568"
       SECURE_COOKIES: "false"
+      # For the Claude connector: your public HTTPS address (see TRUENAS.md), and SECURE_COOKIES "true".
+      PUBLIC_URL: ""
     volumes:
       - /mnt/tank/apps/cookbook/data:/data
     ports:
