@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Connect {{ client.name }}{% endblock %}
+{% block mainclass %}auth{% endblock %}
+{% block content %}
+<div class="authcard">
+  <img src="/static/icon.svg" alt="" width="56" height="56">
+  <h1>Connect {{ client.name }}?</h1>
+  <p class="muted">{{ client.name }} ({{ host }}) wants to use your cookbook as <b>{{ user.name }}</b>: read and search recipes, your cooking calendar, meal plan and shopping list{% if wants_write %}, and change them{% endif %}.</p>
+  <form method="post" action="/oauth/authorize" class="stack">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {% for k in ['client_id', 'state', 'code_challenge', 'code_challenge_method', 'scope', 'resource'] %}
+    {% if params.get(k) %}<input type="hidden" name="{{ k }}" value="{{ params[k] }}">{% endif %}
+    {% endfor %}
+    <input type="hidden" name="redirect_uri" value="{{ redirect_uri }}">
+    <label class="check"><input type="checkbox" name="allow_write" value="1" {{ 'checked' if wants_write }}> Allow changes (recipes, meal plan, shopping list). Earlier versions of edited recipes stay in History.</label>
+    <button class="btn primary" name="decision" value="allow">Allow</button>
+    <button class="btn" name="decision" value="deny">Cancel</button>
+  </form>
+  <p class="small muted">You can disconnect it any time under Settings › Claude connector.</p>
+</div>
+{% endblock %}

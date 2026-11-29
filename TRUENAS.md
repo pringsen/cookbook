@@ -74,9 +74,72 @@ New database tables and columns are created automatically on start.
 
 ## Access from outside your home
 
-The app has its own login, but it is meant for your home network. To use it on the go, prefer a VPN such as
-Tailscale or WireGuard (both available as TrueNAS apps). If you put it behind a reverse proxy with HTTPS
-(e.g. Nginx Proxy Manager), set `SECURE_COOKIES: "true"` in the YAML.
+The app has its own login and is fine on your home network. To use the web pages on the go you can use a VPN
+such as Tailscale or WireGuard (both available as TrueNAS apps). The **Claude connector** (next section) needs
+the app on a public HTTPS address instead, because Claude's servers have to reach it.
+
+## Connect Claude (MCP connector)
+
+With this, Claude (claude.ai in the browser, the desktop app and the phone app, on a Pro or Max plan) can
+search and analyse your recipes, change them, plan meals and fill the shopping list. Every recipe change keeps
+the earlier version under **Earlier versions** on the recipe page, so you can undo it there.
+
+### 1. Give the app a public HTTPS address
+
+**Option A: Cloudflare Tunnel (no open ports on your router).** You need a domain on Cloudflare (free plan is enough).
+
+1. In the Cloudflare dashboard go to **Zero Trust → Networks → Tunnels → Create a tunnel**, type **Cloudflared**,
+   name it `cookbook`, and copy the **token** from the install command it shows.
+2. On TrueNAS, **Apps → Discover Apps**, install **Cloudflared**, paste the token, save.
+3. Back in Cloudflare, in the tunnel's **Public Hostname** tab add: subdomain `cookbook`, your domain, service
+   type **HTTP**, URL `<your-NAS-IP>:8080` (the port from the YAML).
+4. Open `https://cookbook.<your-domain>` and sign in to check it works.
+
+Don't put **Cloudflare Access** (the Zero Trust login screen) in front of this hostname, and keep **Bot Fight
+Mode** off for it: Claude's servers can't get past either. The cookbook's own sign-in protects it.
+
+**Option B: a reverse proxy** such as Nginx Proxy Manager (TrueNAS app) with a Let's Encrypt certificate and
+port 443 forwarded on your router. Point a proxy host at `http://<your-NAS-IP>:8080`; it must pass on the `Host`
+and `X-Forwarded-Proto` headers (Nginx Proxy Manager does by default).
+
+### 2. Tell the app its address
+
+In **Apps → cookbook → Edit**, set in the app's environment:
+
+```yaml
+      PUBLIC_URL: "https://cookbook.example.com"
+      SECURE_COOKIES: "true"
+```
+
+and save. (Use your own address, without a trailing slash.) Use a strong password for every account now
+that the sign-in page is on the internet; after 10 wrong passwords from one address the app pauses sign-in
+for 15 minutes.
+
+### 3. Add the connector in Claude
+
+1. On claude.ai open **Settings → Connectors → Add custom connector** (on Team/Enterprise plans an owner does
+   this under organization settings).
+2. Name: `Cookbook`. URL: `https://cookbook.example.com/mcp` (the exact URL is also shown in the cookbook under
+   **Settings → Claude connector**). Leave the advanced OAuth fields empty. Click **Add**, then **Connect**.
+3. Claude opens your cookbook: sign in, check **Allow changes** (untick it for read-only), click **Allow**.
+4. In a chat, turn the connector on in the tools menu (the sliders / **+** button) if it isn't already.
+   The connector is then also available in the desktop and phone apps with the same Claude account.
+
+Try: *"What have I cooked most this autumn?"*, *"Make my lasagne recipe a bit lighter and save it"*,
+*"Plan dinners for next week from my favourites and put what I need on the shopping list."*
+
+Claude asks before using a tool that changes something unless you allow it permanently in the connector's
+settings.
+
+### Disconnecting, read-only and tokens
+
+- **Settings → Claude connector** in the cookbook lists every connected app and token with when it was last
+  used; **disconnect** stops it at once. You can also remove the connector in Claude.
+- **Personal access token (fallback):** if the OAuth sign-in doesn't work for some reason, create a token there
+  and use the URL with the token (`https://…/mcp?token=cbk_…`) as the connector URL in Claude. Treat that URL
+  like a password. For Claude Code: `claude mcp add --transport http cookbook https://…/mcp --header
+  "Authorization: Bearer cbk_…"`.
+- `MCP_ENABLED: "false"` in the YAML turns the connector off completely.
 
 ## Troubleshooting
 
@@ -84,6 +147,8 @@ Tailscale or WireGuard (both available as TrueNAS apps). If you put it behind a 
 - **Postgres error "Operation not permitted" on its data folder:** the `postgres` dataset must use the Generic preset (see step 1). Edit its permissions, choose ACL type POSIX, and save.
 - **"denied" or "unauthorized" when pulling `ghcr.io/pringsen/cookbook`:** the package is still private (step 1), or the first build hasn't finished yet (check the repository's Actions tab).
 - **Logs:** Apps → cookbook → the container's **View Logs** icon.
+- **Claude says it couldn't connect / the sign-in window shows an error:** open `https://<your address>/.well-known/oauth-authorization-server` in a browser; the addresses in it must start with your public `https://` address. If they show `http://` or the NAS IP, set `PUBLIC_URL` (step 2 above). If the page doesn't load, check the tunnel / proxy, and that Cloudflare Access or Bot Fight Mode isn't blocking it.
+- **Claude connected but can't change anything:** the connection is read-only. Disconnect it in Settings → Claude connector and connect again with "Allow changes" ticked.
 - **Photo import says the key was rejected:** check the key under Settings, and that your Anthropic account has credit.
 
 ## Without GitHub

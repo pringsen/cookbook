@@ -19,6 +19,15 @@ SECURE_COOKIES = os.environ.get("SECURE_COOKIES", "false").lower() == "true"
 
 TIMEZONE = os.environ.get("TZ", "UTC")
 
+# Claude connector (MCP). PUBLIC_URL is the address the app is reached at from the internet, e.g.
+# https://cookbook.example.com. If empty, it is worked out from each request (X-Forwarded-* headers).
+PUBLIC_URL = os.environ.get("PUBLIC_URL", "").strip().rstrip("/")
+MCP_ENABLED = os.environ.get("MCP_ENABLED", "true").lower() != "false"
+# Hosts an OAuth app may send you back to after you approve it. Claude's are allowed by default; add more
+# separated by commas, or "*" to allow any (not recommended).
+MCP_REDIRECT_HOSTS = ["claude.ai", "claude.com", "localhost", "127.0.0.1"] + [
+    h.strip().lower() for h in os.environ.get("MCP_REDIRECT_HOSTS", "").split(",") if h.strip()]
+
 
 def ensure_dirs() -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)

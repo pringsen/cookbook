@@ -263,6 +263,51 @@ class ShoppingItem(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
 
+class OAuthClient(Base):
+    """An app that may ask for access to the cookbook (e.g. Claude), registered by itself via OAuth Dynamic
+    Client Registration. It gets nothing until a signed-in person approves it on the consent page."""
+    __tablename__ = "oauth_clients"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    client_id: Mapped[str] = mapped_column(String(80), unique=True, index=True)
+    secret_hash: Mapped[str] = mapped_column(String(64), default="")  # empty = public client (PKCE only)
+    name: Mapped[str] = mapped_column(String(200), default="")
+    redirect_uris: Mapped[str] = mapped_column(Text, default="[]")  # JSON list
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
+class OAuthCode(Base):
+    """A one-time authorization code (10 minutes), bound to client, redirect URI and PKCE challenge."""
+    __tablename__ = "oauth_codes"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    code_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    client_id: Mapped[str] = mapped_column(String(80))
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    redirect_uri: Mapped[str] = mapped_column(Text, default="")
+    challenge: Mapped[str] = mapped_column(String(200), default="")
+    scope: Mapped[str] = mapped_column(String(200), default="")
+    expires_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class ApiToken(Base):
+    """A bearer token for the MCP endpoint. kind: access / refresh (from OAuth; one grant = one connected app)
+    or personal (made in Settings, the fallback without OAuth). Only a SHA-256 hash of the token is stored."""
+    __tablename__ = "api_tokens"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    kind: Mapped[str] = mapped_column(String(10))
+    grant: Mapped[str] = mapped_column(String(40), index=True)
+    name: Mapped[str] = mapped_column(String(200), default="")
+    hint: Mapped[str] = mapped_column(String(20), default="")  # last characters, to recognise a token
+    client_id: Mapped[str] = mapped_column(String(80), default="")
+    scope: Mapped[str] = mapped_column(String(200), default="")
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+    user: Mapped[User] = relationship()
+
+
 # Columns added after v1.0. create_all() does not alter existing tables, so add them by hand.
 NEW_COLUMNS = {
     "recipes": {

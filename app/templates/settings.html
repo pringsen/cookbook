@@ -79,6 +79,44 @@
   {% endif %}
 </section>
 
+<section class="panel" id="claude">
+  <h2>Claude connector</h2>
+  {% if not mcp_enabled %}
+  <p class="muted">Turned off with <code>MCP_ENABLED=false</code>.</p>
+  {% else %}
+  <p class="muted">Use your cookbook from Claude (web, desktop and phone): ask it to find, analyse and change recipes, plan meals and fill the shopping list. Every recipe change keeps the earlier version in History. Your cookbook must be reachable over HTTPS from the internet for this.</p>
+  <p>In Claude, open <b>Settings › Connectors › Add custom connector</b> and paste this URL. Claude then sends you here to sign in and press Allow.</p>
+  <p><code class="wrap">{{ mcp_url }}</code></p>
+  {% if new_token %}
+  <div class="flash ok">
+    <p><b>Your new token. Copy it now; it is shown only once.</b></p>
+    <p><code class="wrap">{{ new_token }}</code></p>
+    <p class="small">Connector URL with the token (for apps without OAuth sign-in): <code class="wrap">{{ mcp_url }}?token={{ new_token }}</code></p>
+    <p class="small">Or send it as a header: <code class="wrap">Authorization: Bearer {{ new_token }}</code></p>
+  </div>
+  {% endif %}
+  {% if connections %}
+  <h3>Connected</h3>
+  <ul class="loglist">
+    {% for c in connections %}
+    <li><b>{{ c.name }}</b> <span class="muted">{{ 'personal token …' ~ c.hint if c.kind == 'personal' else 'signed in with OAuth' }} · {{ 'read and change' if c.write else 'read only' }}{% if c.last_used %} · last used {{ c.last_used.strftime('%d %b %Y %H:%M') }}{% endif %}</span>
+      <form method="post" action="/settings/tokens/{{ c.grant }}/revoke" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="linkbtn">disconnect</button></form></li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  <details>
+    <summary>Create a personal access token</summary>
+    <p class="small muted">The fallback if OAuth sign-in doesn't work, or for tools like Claude Code. Anyone with the token can use your cookbook as you, so keep it secret and disconnect it when you stop using it.</p>
+    <form method="post" action="/settings/tokens/new" class="stack">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label>Name <input name="name" placeholder="e.g. Claude Code on my laptop"></label>
+      <label class="check"><input type="checkbox" name="write" value="1" checked> Allow changes</label>
+      <button class="btn">Create token</button>
+    </form>
+  </details>
+  {% endif %}
+</section>
+
 <section class="panel">
   <h2>Your password</h2>
   <form method="post" action="/settings/password" class="stack">
