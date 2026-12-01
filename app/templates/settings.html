@@ -25,18 +25,58 @@
     <button class="btn primary">Save</button>
   </form>
   {% else %}
-  <p>{{ 'AI is set up.' if has_key else 'AI is not set up yet. Ask your admin.' }}</p>
+  <p>{{ 'AI is set up.' if has_key else ("AI features aren't turned on for you. Ask your admin." if ai_blocked else 'AI is not set up yet. Ask your admin.') }}</p>
   {% endif %}
 </section>
 
 {% if user.is_admin %}
-<section class="panel">
+<section class="panel" id="signup">
+  <h2>Who can join</h2>
+  {% if not google_login %}
+  <p class="muted">People you don't add yourself can join with their Google account once “Sign in with Google” is set up (see TRUENAS.md).</p>
+  {% else %}
+  <p class="muted">For Google accounts you haven't added. Everyone who joins gets their own empty cookbook on this server.</p>
+  <form method="post" action="/settings/signup" class="stack">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label class="choice"><input type="radio" name="mode" value="closed" {{ 'checked' if signup.mode == 'closed' }}>
+      <b>Only people I add</b><span class="d">You add people below, link their Google account, or list it in <code>GOOGLE_ALLOWED_EMAILS</code>. Anyone else is turned away.</span></label>
+    <label class="choice"><input type="radio" name="mode" value="approval" {{ 'checked' if signup.mode == 'approval' }}>
+      <b>Anyone with Google, after I approve <span class="rec">Recommended</span></b><span class="d">Anyone can ask by signing in with Google. You get a request here and decide. Strangers who find the address can't get in.</span></label>
+    <label class="choice"><input type="radio" name="mode" value="open" {{ 'checked' if signup.mode == 'open' }}>
+      <b>Anyone with Google, straight away</b><span class="d">Signing in with Google creates a cookbook at once. Good for a link you only give to friends and family.</span></label>
+    <p class="sub">Limits for new people</p>
+    <label class="check"><input type="checkbox" name="ai" value="1" {{ 'checked' if signup.ai }}> Can use AI features (photo import, kitchen review, twists). They use your Anthropic key and cost you money.</label>
+    <div class="lim">At most <input name="max" value="{{ signup.max }}" inputmode="numeric" pattern="[0-9]*" aria-label="Most people"> people in total (now {{ active_count }}; 0 = no limit). When full, new sign-ins wait for approval.</div>
+    <div><button class="btn primary">Save</button></div>
+  </form>
+  {% endif %}
+  {% if waiting %}
+  <p class="sub">Waiting for you · {{ waiting|length }}</p>
+  {% for u in waiting %}
+  <div class="req"><span class="av" aria-hidden="true">{{ u.name[:1]|upper }}</span><span class="who"><b>{{ u.name }}</b><small>{{ u.google_email }} · asked {{ u.created_at|history_when if u.created_at else '' }}</small></span>
+    <form method="post" action="/settings/signup/{{ u.id }}/approve" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn small primary">Approve</button></form>
+    <form method="post" action="/settings/signup/{{ u.id }}/decline" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn small">Decline</button></form></div>
+  {% endfor %}
+  {% endif %}
+  {% if declined %}
+  <details class="declined"><summary class="muted">Declined · {{ declined|length }}</summary>
+  {% for u in declined %}
+  <div class="req"><span class="av" aria-hidden="true">{{ u.name[:1]|upper }}</span><span class="who"><b>{{ u.name }}</b><small>{{ u.google_email }}</small></span>
+    <form method="post" action="/settings/signup/{{ u.id }}/approve" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn small">Approve after all</button></form>
+    <form method="post" action="/settings/signup/{{ u.id }}/delete" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn small">Forget (they can ask again)</button></form></div>
+  {% endfor %}
+  </details>
+  {% endif %}
+</section>
+
+<section class="panel" id="people">
   <h2>People</h2>
   <p class="muted">Everyone has their own cookbook, meal plan and shopping list, and starts with an empty one. They can share single recipes with each other by link.</p>
   <ul class="loglist">
     {% for u in users %}
     {% set n = recipe_counts.get(u.id, 0) %}
     <li><b>{{ u.name }}</b> <span class="muted">@{{ u.username }}{{ ' · admin' if u.is_admin }}{{ (' · Google: ' ~ u.google_email) if u.google_email }} · {{ n }} recipe{{ 's' if n != 1 }}</span>
+      <form method="post" action="/settings/people/{{ u.id }}/ai" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="on" value="{{ '0' if u.ai_allowed else '1' }}"><button class="linkbtn" title="{{ 'AI features are on. Turn them off.' if u.ai_allowed else 'AI features are off. Turn them on.' }}">AI {{ 'on' if u.ai_allowed else 'off' }}</button></form>
       {% if u.id != user.id %}<details class="inline-confirm"><summary class="linkbtn">remove</summary>
         <form method="post" action="/settings/users/{{ u.id }}/delete" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}">
           <span class="small">This deletes {{ u.name }} and their whole cookbook ({{ n }} recipe{{ 's' if n != 1 }}, meal plan, shopping list, calendar).</span>

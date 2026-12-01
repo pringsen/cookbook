@@ -9,7 +9,7 @@
   {% block head %}{% endblock %}
   <title>{% block title %}Cookbook{% endblock %} · Cookbook</title>
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/static/style.css?v=11">
+  <link rel="stylesheet" href="/static/style.css?v=12">
   <script defer src="/static/app.js?v=7"></script>
 </head>
 <body class="mode-{{ mode }}">
@@ -27,7 +27,7 @@
   <div class="topright">
     <a href="/recipes" class="searchtop" data-quickfind title="Quick find (press /)"><span aria-hidden="true">⌕</span><span class="lbl">Search recipes</span><span class="sp"></span><span class="kbd">/</span></a>
     <a href="/import" class="btn small primary">+ Add recipe</a>
-    <a href="/settings" class="iconlink {{ 'on' if p.startswith('/settings') }}" title="Settings ({{ user.name }})">⚙</a>
+    <a href="/settings" class="iconlink {{ 'on' if p.startswith('/settings') }}" title="Settings ({{ user.name }}){{ (' · ' ~ pending_count ~ ' waiting to join') if pending_count }}">⚙{% if pending_count %}<span class="badge">{{ pending_count }}</span>{% endif %}</a>
   </div>
 </header>
 {% endif %}

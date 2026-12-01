@@ -1,6 +1,22 @@
 {% extends "base.html" %}
 {% block title %}Home{% endblock %}
 {% block content %}
+{% if not counts.recipes and not plan and not cooked %}
+<div class="welcome">
+  <h1>Your cookbook, {{ user.name }}</h1>
+  <p class="lead">It's empty for now and only you can see it. Start with one recipe you cook often.</p>
+  <div class="starts">
+    <a class="start" href="/import?tab=url"><span class="ic" aria-hidden="true">🔗</span><b>From a link</b><span>Paste a recipe page and the ingredients and steps are copied for you.</span></a>
+    <a class="start" href="/recipes/new"><span class="ic" aria-hidden="true">✎</span><b>Write one</b><span>Type it in, or paste it from a note.</span></a>
+    {% if ai_blocked %}
+    <div class="start off"><span class="ic" aria-hidden="true">📷</span><b>From a photo</b><span>Ask {{ admin_name }} to turn on AI features for you.</span></div>
+    {% else %}
+    <a class="start" href="/import?tab=photo"><span class="ic" aria-hidden="true">📷</span><b>From a photo</b><span>Snap a cookbook page or a handwritten card.</span></a>
+    {% endif %}
+  </div>
+  <p class="muted welcome-foot">Others here can share single recipes with you by link. Your name, password and display settings are under ⚙ Settings.</p>
+</div>
+{% else %}
 <h1>Hello, {{ user.name }}</h1>
 <div class="stats">
   <a href="/recipes"><b>{{ counts.recipes }}</b> recipes</a>
@@ -46,5 +62,6 @@
     {% endfor %}
   </ul>
 </section>
+{% endif %}
 {% endif %}
 {% endblock %}

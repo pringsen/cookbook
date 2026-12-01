@@ -2,7 +2,7 @@ from datetime import date, datetime
 
 from sqlalchemy import (
     Boolean, Column, Date, DateTime, Float, ForeignKey, Integer, String, Table, Text,
-    create_engine, event, func, select,
+    create_engine, event, func, select, true,
 )
 from sqlalchemy.orm import (
     DeclarativeBase, Mapped, Session, mapped_column, relationship, sessionmaker, with_loader_criteria,
@@ -45,6 +45,10 @@ class User(Base):
     google_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
     google_scopes: Mapped[str | None] = mapped_column(Text, nullable=True)
     google_refresh_token: Mapped[str | None] = mapped_column(Text, nullable=True)  # only for future scopes
+    # "active", or for Google sign-ups that wait for an admin: "pending" / "declined" (app/google.py).
+    status: Mapped[str] = mapped_column(String(20), default="active", server_default="active")
+    # May use AI features with the household's Anthropic key. Off for Google sign-ups unless the admin allows it.
+    ai_allowed: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
 
     @property
     def name(self) -> str:
@@ -345,6 +349,8 @@ NEW_COLUMNS = {
         "google_email": "VARCHAR(255)",
         "google_scopes": "TEXT",
         "google_refresh_token": "TEXT",
+        "status": "VARCHAR(20) NOT NULL DEFAULT 'active'",
+        "ai_allowed": "BOOLEAN NOT NULL DEFAULT TRUE",
     },
     "recipes": {
         "kind": "VARCHAR(20) NOT NULL DEFAULT 'standard'",

@@ -25,7 +25,7 @@ from .auth import hash_password, verify_password
 from .db import (
     ROLES, ApiToken, CookLog, Cookbook, MealPart, MealPlan, OwnershipError, Pairing, Recipe, RecipeReview,
     RecipeVersion, SessionLocal, Setting, ShoppingItem, Twist, User,
-    bind_owner, get_setting, init_db, set_setting, user_key,
+    bind_owner, get_setting, init_db, owner_of, set_setting, user_key,
 )
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -156,6 +156,9 @@ def db_session():
 def current_user(request: Request, db) -> User:
     uid = request.session.get("uid")
     user = db.get(User, uid) if uid else None
+    if user is not None and user.status != "active":  # e.g. a Google sign-up that is waiting for approval
+        request.session.pop("uid", None)
+        user = None
     if not user:
         if not db.scalar(select(func.count(User.id))):
             raise Redirect("/setup")
@@ -174,6 +177,8 @@ def render(request: Request, name: str, ctx: dict | None = None, status: int = 2
     ctx.setdefault("mode", display_mode(request))
     ctx["google_login"] = google.enabled()
     ctx["google_setup"] = google.enabled() and bool(config.GOOGLE_ALLOWED_EMAILS)
+    ctx["ai_blocked"] = bool(user and not user.ai_allowed)
+    ctx["pending_count"] = google.pending_count() if user and user.is_admin else 0
     return templates.TemplateResponse(request, name, ctx, status_code=status)
 
 
@@ -241,7 +246,13 @@ def delete_image(name: str) -> None:
 
 
 def ai_settings(db) -> tuple[str, str]:
+    """The Anthropic key and model. The key is "" for a person the admin hasn't allowed to use AI."""
     key = config.ANTHROPIC_API_KEY or get_setting(db, "anthropic_api_key")
+    uid = owner_of(db)
+    if uid is not None:
+        who = db.get(User, uid)
+        if who is not None and not who.ai_allowed:
+            key = ""
     model = config.AI_MODEL or get_setting(db, "ai_model") or config.DEFAULT_AI_MODEL
     return key, model
 
@@ -290,7 +301,10 @@ def login_form(request: Request, next: str = "/"):
     with db_session() as db:
         if not db.scalar(select(func.count(User.id))):
             return go("/setup")
-    return render(request, "login.html", {"next": next})
+        signup = google.signup_settings(db)["mode"] if google.enabled() else "closed"
+        admin = google.admin_name(db)
+    return render(request, "login.html", {"next": next, "signup_mode": signup, "admin_name": admin,
+                                          "show_password": request.query_params.get("password") == "1"})
 
 
 @app.post("/login")
@@ -303,13 +317,13 @@ async def login_submit(request: Request):
     ip = request.client.host if request.client else "?"
     if login_blocked(ip, username):
         flash(request, "Too many wrong passwords. Wait 15 minutes and try again.", "error")
-        return go("/login?next=" + quote(nxt, safe=""))
+        return go("/login?password=1&next=" + quote(nxt, safe=""))
     with db_session() as db:
         u = db.scalar(select(User).where(User.username == username))
-        if not u or not verify_password(str(form.get("password", "")), u.password_hash):
+        if not u or u.status != "active" or not verify_password(str(form.get("password", "")), u.password_hash):
             login_failed(ip, username)
             flash(request, "Wrong username or password.", "error")
-            return go("/login?next=" + quote(nxt, safe=""))
+            return go("/login?password=1&next=" + quote(nxt, safe=""))
         request.session["uid"] = u.id
     return go(nxt)
 
@@ -366,7 +380,7 @@ def home(request: Request):
             "shopping": db.scalar(select(func.count(ShoppingItem.id)).where(ShoppingItem.checked.is_(False))),
         }
         plan_sorted = sorted(plan, key=lambda p: (p.day, MEALS.index(p.meal) if p.meal in MEALS else 9))
-        return render(request, "home.html", {"plan": plan_sorted, "recent": recent, "cooked": cooked,
+        return render(request, "home.html", {"admin_name": google.admin_name(db), "plan": plan_sorted, "recent": recent, "cooked": cooked,
                                              "counts": counts, "week": ws}, user=user)
 
 
@@ -1755,8 +1769,13 @@ def settings_page(request: Request):
 
 def settings_context(request: Request, db, user: User) -> dict:
     key, model = ai_settings(db)
-    users = db.scalars(select(User).order_by(User.username)).all() if user.is_admin else []
+    everyone = db.scalars(select(User).order_by(User.username)).all() if user.is_admin else []
+    users = [u for u in everyone if u.status == "active"]
+    waiting = sorted((u for u in everyone if u.status == "pending"), key=lambda u: u.created_at or datetime.min)
+    declined = [u for u in everyone if u.status == "declined"]
     return {
+        "waiting": waiting, "declined": declined, "signup": google.signup_settings(db),
+        "active_count": len(users),
         "has_key": bool(key), "key_from_env": bool(config.ANTHROPIC_API_KEY),
         "key_hint": (key[:7] + "…" + key[-4:]) if len(key) > 12 else "",
         "model": model, "model_from_env": bool(config.AI_MODEL), "default_model": config.DEFAULT_AI_MODEL,

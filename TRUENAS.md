@@ -182,7 +182,7 @@ In **Apps → cookbook → Edit**, add to the app's environment:
       GOOGLE_ALLOWED_EMAILS: "philipp@gmail.com=philipp, partner@gmail.com"
 ```
 
-Save; the app restarts and the sign-in page shows **Sign in with Google**.
+Save; the app restarts and the sign-in page shows **Continue with Google**.
 
 ### 3. Decide who may sign in
 
@@ -194,9 +194,19 @@ Save; the app restarts and the sign-in page shows **Sign in with Google**.
     first use). Use your own username, shown under **Settings → People** as `@username`.
   - `partner@gmail.com`: gets a new account on first Google sign-in (not an admin).
   - `@example.com`: anyone with an address at that Google Workspace domain gets an account.
-- Any other Google account is turned away with "may not sign in here". Removing someone in **Settings →
-  People** removes their access; also take their address out of `GOOGLE_ALLOWED_EMAILS`, or they get a
-  fresh account on their next Google sign-in.
+- **Everyone else** (any Google account): in the cookbook open **Settings → Who can join** and pick
+  - **Only people I add**: other Google accounts are turned away.
+  - **Anyone with Google, after I approve** (the default): they can ask by signing in with Google and see a
+    "your request is with Philipp" page. You get a request in the same place (and a number on the ⚙ icon) with
+    **Approve** and **Decline**.
+  - **Anyone with Google, straight away**: they get their own empty cookbook at once. Only sensible if you don't
+    pass the address around.
+  
+  Under **Limits for new people**: AI features (photo import, review, twists) use your Anthropic key, so they are
+  off for new people unless you tick the box; you can also turn them on or off per person under **People**. "At
+  most N people" makes sign-ups wait for approval once the cookbook has that many people, even in the open mode.
+- Removing someone in **Settings → People** deletes them and their cookbook. If their address is in
+  `GOOGLE_ALLOWED_EMAILS`, take it out too, or they get a fresh account on their next Google sign-in.
 - On a brand-new install with `GOOGLE_ALLOWED_EMAILS` set, the setup page offers **Set up with Google**; the
   first allowed account becomes the admin.
 
@@ -218,8 +228,8 @@ and you land on the **Allow** page as before.
   exactly `PUBLIC_URL` + `/auth/google/callback` (same `https`, host, no trailing slash). Check `PUBLIC_URL`.
 - **Google says "Access blocked: … has not completed the Google verification process":** the consent screen is
   in Testing and that address isn't a test user. Add it under Audience → Test users, or publish the app.
-- **"… may not sign in here" after choosing a Google account:** link it in Settings (signed in with the
-  password) or add it to `GOOGLE_ALLOWED_EMAILS`.
+- **"… may not sign in here" after choosing a Google account:** Who can join is set to "Only people I add". Link
+  the account in Settings (signed in with the password), add it to `GOOGLE_ALLOWED_EMAILS`, or change Who can join.
 - **Photo import says the key was rejected:** check the key under Settings, and that your Anthropic account has credit.
 
 ## Without GitHub

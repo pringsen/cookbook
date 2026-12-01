@@ -18,7 +18,7 @@
 </form>
 {% else %}
 {% if not ai_ready %}
-<div class="flash error">Photo import needs an Anthropic API key. {% if user.is_admin %}<a href="/settings">Add one in Settings</a>.{% else %}Ask your admin to add one in Settings.{% endif %}</div>
+<div class="flash error">{% if ai_blocked %}AI features aren't turned on for you yet. Ask your admin to turn them on in Settings › People.{% else %}Photo import needs an Anthropic API key. {% if user.is_admin %}<a href="/settings">Add one in Settings</a>.{% else %}Ask your admin to add one in Settings.{% endif %}{% endif %}</div>
 {% endif %}
 <form method="post" action="/import/photo" enctype="multipart/form-data" class="stack card-form" data-busy="Reading your photo… this can take up to a minute.">
   <input type="hidden" name="csrf" value="{{ csrf }}">
