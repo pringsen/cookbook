@@ -159,6 +159,7 @@ cookbook/
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | empty | OAuth client from Google Cloud (type *Web application*). Both set → "Sign in with Google" appears (6.9). |
 | `GOOGLE_ALLOWED_EMAILS` | empty | Google accounts that may sign in without linking first, comma separated: `anna@gmail.com=anna` links that address to the existing user `anna`; `ben@gmail.com` or `@example.com` (whole domain) get a new non-admin account on first sign-in (admin if it is the very first account). Empty = only accounts linked in Settings. |
 | `MCP_REDIRECT_HOSTS` | empty | Extra hosts (comma separated) an OAuth client may redirect back to. Always allowed: `claude.ai`, `claude.com` (and subdomains), `localhost`, `127.0.0.1`. `*` allows any. |
+| `BUILD_NUMBER` / `BUILD_SHA` / `BUILD_DATE` | empty | Set at image build time by CI (Docker build args, see 11 CI), not by you. Shown in the page footer. |
 | `PUID` / `PGID` | `568` / `568` | User the app process runs as (TrueNAS `apps` user). Used by the entrypoint. |
 
 On start-up: create `DATA_DIR` and `DATA_DIR/uploads`; call `init_db()` with up to 30 retries, 2 s apart
@@ -795,6 +796,10 @@ then the "book design layer", then e-paper/tablet overrides that must win over i
   the kitchen display link). Unknown values fall back to `standard`. `render()` passes `mode` to every template;
   `base.html` puts `class="mode-{{ mode }}"` on `<body>`. All mode styling is CSS scoped under
   `.mode-tablet` / `.mode-epaper`; templates differ only where noted.
+- Build line: the same footer shows, right-aligned (below on phones), which build is running as a quiet colophon in
+  small italic serif, muted: "Cookbook 1.12 · Build 43 · 3f9c2ab · 1 Dec 2026" (`APP_VERSION` in `config.py`, CI run
+  number, short commit, build date; hover shows the full UTC time and commit). Without build args: "Cookbook 1.12 ·
+  local build". E-paper: upright, full black. Not shown in cook mode or when signed out.
 - Switching: a small footer on every signed-in page ("Display: Standard · Tablet · E-paper") and a card picker
   in Settings → "Display mode for this device".
 - **Tablet:** base font 18 px; buttons ≥ 48 px high, inputs larger, checkboxes 1.6 rem; nav items larger;
@@ -855,6 +860,8 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install -r requirements.txt
 COPY app ./app
+ARG BUILD_NUMBER="" BUILD_SHA="" BUILD_DATE=""
+ENV BUILD_NUMBER=$BUILD_NUMBER BUILD_SHA=$BUILD_SHA BUILD_DATE=$BUILD_DATE
 COPY docker/entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh && mkdir -p /data
 EXPOSE 8000
@@ -910,7 +917,8 @@ with `pull_policy: always` (built by GitHub Actions, see CI below), env `PUID: "
 
 `.github/workflows/docker-publish.yml`: on push to `main`, `v*` tags and manual dispatch, build with buildx (GitHub
 Actions cache) and push `ghcr.io/<owner>/<repo>` tags `latest` (default branch), the git tag, and `sha-<short>`, with
-OCI labels (links the package to the repo), using `GITHUB_TOKEN` with `packages: write`. Platform linux/amd64.
+OCI labels (links the package to the repo), using `GITHUB_TOKEN` with `packages: write`. Platform linux/amd64. Build args `BUILD_NUMBER=${{ github.run_number }}`,
+`BUILD_SHA=${{ github.sha }}` and `BUILD_DATE` (UTC ISO time from a `date -u` step) feed the footer build line.
 
 ---
 

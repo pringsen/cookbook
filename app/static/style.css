@@ -316,7 +316,14 @@ details.panel.danger > summary { color: var(--err); }
 }
 
 /* ---------- display switch (footer) ---------- */
-.displayswitch { max-width: 1100px; margin: 0 auto; padding: 0 1.25rem 2rem; color: var(--muted); font-size: .85rem; }
+.pagefoot { max-width: 1100px; margin: 0 auto; padding: 0 1.25rem 2rem; color: var(--muted); font-size: .85rem;
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: .4rem 1.5rem; }
+.displayswitch { color: var(--muted); }
+/* the build line: a quiet colophon, like the printing line on a book's copyright page */
+.buildno { font: italic .78rem var(--serif); color: var(--muted); opacity: .75; letter-spacing: .01em;
+  font-variant-numeric: oldstyle-nums; user-select: all; }
+.mode-epaper .buildno { opacity: 1; font-style: normal; }
+.mode-tablet .buildno { font-size: .85rem; }
 .displayswitch a { color: var(--muted); }
 .displayswitch a.on { color: var(--accent); font-weight: 600; }
 .modes { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: .75rem; margin-bottom: 1.25rem; }

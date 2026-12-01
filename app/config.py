@@ -19,6 +19,13 @@ SECURE_COOKIES = os.environ.get("SECURE_COOKIES", "false").lower() == "true"
 
 TIMEZONE = os.environ.get("TZ", "UTC")
 
+# Which build this is, shown at the bottom of every page. Baked into the image by the GitHub Actions build
+# (Dockerfile build args); a local `docker build` without them shows "local build".
+APP_VERSION = "1.12"
+BUILD_NUMBER = os.environ.get("BUILD_NUMBER", "").strip()
+BUILD_SHA = os.environ.get("BUILD_SHA", "").strip()[:7]
+BUILD_DATE = os.environ.get("BUILD_DATE", "").strip()   # ISO 8601, UTC
+
 # Claude connector (MCP). PUBLIC_URL is the address the app is reached at from the internet, e.g.
 # https://cookbook.example.com. If empty, it is worked out from each request (X-Forwarded-* headers).
 PUBLIC_URL = os.environ.get("PUBLIC_URL", "").strip().rstrip("/")

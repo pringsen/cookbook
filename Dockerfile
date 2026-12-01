@@ -12,6 +12,14 @@ COPY requirements.txt .
 RUN pip install -r requirements.txt
 
 COPY app ./app
+
+# Build info, passed in by CI (see .github/workflows/docker-publish.yml) and shown in the page footer.
+ARG BUILD_NUMBER=""
+ARG BUILD_SHA=""
+ARG BUILD_DATE=""
+ENV BUILD_NUMBER=$BUILD_NUMBER \
+    BUILD_SHA=$BUILD_SHA \
+    BUILD_DATE=$BUILD_DATE
 COPY docker/entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh && mkdir -p /data
 
