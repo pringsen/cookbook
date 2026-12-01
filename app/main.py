@@ -79,7 +79,30 @@ def history_when(t: datetime) -> str:
     return f"{local.day} {local.strftime('%b %Y')}"
 
 
+def build_info() -> dict:
+    """The build this server runs, for the page footer: 'Cookbook 1.12 · Build 42 · 3f9c2ab · 1 Dec 2026'."""
+    parts = [f"Cookbook {config.APP_VERSION}"]
+    if config.BUILD_NUMBER:
+        parts.append(f"Build {config.BUILD_NUMBER}")
+    if config.BUILD_SHA:
+        parts.append(config.BUILD_SHA)
+    built = None
+    if config.BUILD_DATE:
+        try:
+            built = datetime.fromisoformat(config.BUILD_DATE.replace("Z", "+00:00"))
+            parts.append(f"{built.day} {built.strftime('%b %Y')}")
+        except ValueError:
+            parts.append(config.BUILD_DATE)
+    if not (config.BUILD_NUMBER or config.BUILD_SHA):
+        parts.append("local build")
+    title = f"Built {built.strftime('%Y-%m-%d %H:%M')} UTC from commit {config.BUILD_SHA}" if built and config.BUILD_SHA else ""
+    return {"label": " · ".join(parts), "title": title}
+
+
+BUILD = build_info()
+
 templates.env.filters["minutes"] = fmt_minutes
+templates.env.globals["BUILD"] = BUILD
 templates.env.filters["history_when"] = history_when
 templates.env.filters["qty"] = ing.fmt_qty
 templates.env.globals["is_header"] = ing.is_header

@@ -9,7 +9,7 @@
   {% block head %}{% endblock %}
   <title>{% block title %}Cookbook{% endblock %} · Cookbook</title>
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/static/style.css?v=10">
+  <link rel="stylesheet" href="/static/style.css?v=11">
   <script defer src="/static/app.js?v=7"></script>
 </head>
 <body class="mode-{{ mode }}">
@@ -38,11 +38,14 @@
   {% block content %}{% endblock %}
 </main>
 {% if user and not hide_nav %}
-<footer class="displayswitch noprint">
+<footer class="pagefoot noprint">
+  <span class="displayswitch">
   Display:
   {% for m, label in [('standard', 'Standard'), ('tablet', 'Tablet'), ('epaper', 'E-paper')] %}
   <a href="/display/{{ m }}?next={{ request.url.path|urlencode }}" class="{{ 'on' if mode == m }}">{{ label }}</a>{{ ' ·' if not loop.last }}
   {% endfor %}
+  </span>
+  <span class="buildno"{% if BUILD.title %} title="{{ BUILD.title }}"{% endif %}>{{ BUILD.label }}</span>
 </footer>
 {% endif %}
 <input type="hidden" id="csrf" value="{{ csrf }}">
