@@ -16,7 +16,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, Response
 from sqlalchemy import func, or_, select
 
-from . import bread, config, kitchen, meals, oauth
+from . import bread, config, guests, kitchen, meals, oauth
 from . import ingredients as ing
 from .actions import add_recipe_to_shopping, add_to_shopping, recipe_change
 from .db import (
@@ -266,7 +266,28 @@ def apply_fields(ctx: Ctx, r: Recipe, a: dict) -> None:
 def plan_entry(e: MealPlan) -> dict:
     return {"entry_id": e.id, "day": e.day.isoformat(), "weekday": e.day.strftime("%A"), "meal": e.meal,
             "recipe_id": e.recipe_id, "title": e.label, "note": e.note, "servings": e.servings,
-            "cooked": e.cooked}
+            "guests": e.guests, "cooked": e.cooked}
+
+
+def plan_warnings(ctx: Ctx, e: MealPlan) -> list[str]:
+    if not (e.recipe and e.guests):
+        return []
+    return [f"{n.guest} {n.text}" + (f" ({n.line})" if n.line and n.kind != "like" else "")
+            for n in guests.warnings(e.recipe, guests.profiles(ctx.db, guests.split_names(e.guests)))]
+
+
+def guest_info(ctx: Ctx, name: str, with_meals: bool = False) -> dict:
+    g = guests.get(ctx.db, name)
+    out = {"name": g.name if g else name,
+           "profile": [{"index": i, "kind": t.get("kind"), "label": t.get("label"), "strong": bool(t.get("strong")),
+                        "also_matches": t.get("words", ""), "does_not_count": t.get("except", "")}
+                       for i, t in enumerate(g.traits)] if g else [],
+           "notes": g.notes if g else ""}
+    if with_meals:
+        out["served"] = [{"date": l.cooked_on.isoformat(), "recipe_id": l.recipe_id, "title": l.label,
+                          "with": l.guests, "notes": l.notes, "rating": l.rating}
+                         for l in reversed(guests.logs_for(ctx.db, out["name"]))]
+    return out
 
 
 def shop_item(i: ShoppingItem) -> dict:
@@ -410,7 +431,7 @@ def t_log(ctx: Ctx, a):
     if a.get("recipe_id"):
         stmt = stmt.where(CookLog.recipe_id == _int(a, "recipe_id"))
     if a.get("guest"):
-        stmt = stmt.where(CookLog.guests.ilike(f"%{a['guest']}%"))
+        stmt = stmt.where(func.lower(CookLog.guests).contains(str(a["guest"]).lower()))
     rows = ctx.db.scalars(stmt.limit(_int(a, "limit", 100, 1, 500))).all()
     return {"entries": [{"log_id": l.id, "date": l.cooked_on.isoformat(), "recipe_id": l.recipe_id,
                          "title": l.label, "guests": l.guests, "notes": l.notes, "rating": l.rating,
@@ -427,7 +448,7 @@ def t_plan(ctx: Ctx, a):
                           .order_by(MealPlan.day, MealPlan.id)).all()
     rows = sorted(rows, key=lambda e: (e.day, MEALS.index(e.meal) if e.meal in MEALS else 9))
     return {"start": start.isoformat(), "days": days, "today": date.today().isoformat(),
-            "entries": [plan_entry(e) for e in rows]}
+            "entries": [dict(plan_entry(e), warnings=plan_warnings(ctx, e)) for e in rows]}
 
 
 @tool("get_shopping_list", "Shopping list", "The shopping list (open items; optionally also ticked ones).",
@@ -551,7 +572,9 @@ def t_log_cooked(ctx: Ctx, a):
 
 @tool("plan_meal", "Plan a meal", "Put a recipe (or a free-text note like 'Leftovers') on the meal plan.",
       {"day": S("string", "YYYY-MM-DD"), "meal": S("string", enum=MEALS),
-       "recipe_id": S("integer"), "note": S("string"), "servings": S("integer")},
+       "recipe_id": S("integer"), "note": S("string"), "servings": S("integer"),
+       "guests": S("string", "For whom, comma separated (e.g. 'Anna, Tom'); the answer warns about their "
+                             "allergies, intolerances and strong likes/dislikes")},
       ["day"], write=True)
 def t_plan_add(ctx: Ctx, a):
     r = _recipe(ctx, a["recipe_id"]) if a.get("recipe_id") else None
@@ -560,10 +583,11 @@ def t_plan_add(ctx: Ctx, a):
         raise ToolError("Pass recipe_id or note.")
     meal = a.get("meal") if a.get("meal") in MEALS else "dinner"
     e = MealPlan(day=_date(a, "day"), meal=meal, recipe_id=r.id if r else None, note=note,
-                 servings=_int(a, "servings", lo=1, hi=1000))
+                 servings=_int(a, "servings", lo=1, hi=1000),
+                 guests=guests.join_names(guests.split_names(str(a.get("guests") or ""))))
     ctx.db.add(e)
     ctx.db.commit()
-    return {"planned": True, "entry": plan_entry(e)}
+    return {"planned": True, "entry": plan_entry(e), "warnings": plan_warnings(ctx, e)}
 
 
 @tool("update_planned_meal", "Change a planned meal",
@@ -571,7 +595,7 @@ def t_plan_add(ctx: Ctx, a):
       "(marking cooked also logs it in the cooking calendar).",
       {"entry_id": S("integer"), "day": S("string"), "meal": S("string", enum=MEALS),
        "servings": S(["integer", "null"]), "note": S("string"), "recipe_id": S(["integer", "null"]),
-       "cooked": S("boolean"), "guests": S("string", "With cooked: for whom")},
+       "cooked": S("boolean"), "guests": S("string", "For whom, comma separated")},
       ["entry_id"], write=True)
 def t_plan_update(ctx: Ctx, a):
     e = ctx.db.get(MealPlan, _int(a, "entry_id"))
@@ -587,16 +611,65 @@ def t_plan_update(ctx: Ctx, a):
         e.note = str(a["note"] or "").strip()[:300]
     if "recipe_id" in a:
         e.recipe_id = _recipe(ctx, a["recipe_id"]).id if a["recipe_id"] else None
+    if "guests" in a:
+        e.guests = guests.join_names(guests.split_names(str(a["guests"] or "")))
     if a.get("cooked") and not e.cooked:
         ctx.db.flush()
         ctx.db.refresh(e)
         ctx.db.add(CookLog(recipe_id=e.recipe_id, title="" if e.recipe_id else e.note, cooked_on=e.day,
-                           guests=str(a.get("guests") or "").strip()[:500], user_id=ctx.user.id))
+                           guests=e.guests, user_id=ctx.user.id))
     if "cooked" in a:
         e.cooked = bool(a["cooked"])
     ctx.db.commit()
     ctx.db.refresh(e)
-    return {"updated": True, "entry": plan_entry(e)}
+    return {"updated": True, "entry": plan_entry(e), "warnings": plan_warnings(ctx, e)}
+
+
+@tool("get_guests", "Guest book",
+      "People you cook for (from 'for whom' on the cooking log and meal plan) with their food profiles: "
+      "allergies, intolerances, likes and dislikes (strong = loves / really dislikes). With name: that one "
+      "person, including everything they were ever served.",
+      {"name": S("string", "One guest; includes their full history of meals served")})
+def t_guests(ctx: Ctx, a):
+    if a.get("name"):
+        return guest_info(ctx, str(a["name"]).strip(), with_meals=True)
+    return {"guests": [guest_info(ctx, n) for n in guests.known_names(ctx.db)],
+            "kinds": list(guests.KINDS), "known_groups": list(guests.GROUPS)}
+
+
+@tool("update_guest", "Update a guest's food profile",
+      "Add or remove an allergy, intolerance, like or dislike for someone, or set notes. Allergies and "
+      "intolerances always warn when planning for them; likes and dislikes only when strong. Known groups "
+      "(Lactose, Gluten, Eggs, Tree nuts, Peanuts, Fish, Shellfish, Sesame, Soy, …) match their ingredients.",
+      {"name": S("string"), "add": S("object", "{kind: allergy|intolerance|like|dislike, label, strong?, "
+                                               "also_matches?, does_not_count?}"),
+       "remove_index": S("integer", "Index from get_guests to remove"), "notes": S("string")},
+      ["name"], write=True)
+def t_guest_update(ctx: Ctx, a):
+    name = " ".join(str(a["name"]).replace(",", " ").split())[:120]
+    if not name:
+        raise ToolError("Pass a name.")
+    g = guests.get_or_create(ctx.db, name)
+    traits = g.traits
+    if a.get("remove_index") is not None:
+        i = _int(a, "remove_index")
+        if i is None or not 0 <= i < len(traits):
+            raise ToolError("No profile entry with that index. Use get_guests(name) to see them.")
+        traits.pop(i)
+    if a.get("add"):
+        add = a["add"] if isinstance(a["add"], dict) else {}
+        t = guests.parse_traits_form({"kind": add.get("kind"), "label": add.get("label", ""),
+                                      "strong": add.get("strong"), "words": add.get("also_matches", ""),
+                                      "except": add.get("does_not_count", "")})
+        if not t:
+            raise ToolError("add needs kind (allergy, intolerance, like, dislike) and label.")
+        traits = [x for x in traits if not (x.get("kind") == t["kind"] and x.get("label", "").lower() == t["label"].lower())]
+        traits.append(t)
+    g.set_traits(traits)
+    if "notes" in a:
+        g.notes = str(a["notes"] or "").strip()[:2000]
+    ctx.db.commit()
+    return {"updated": True, "guest": guest_info(ctx, g.name)}
 
 
 @tool("remove_planned_meal", "Remove a planned meal", "Take an entry off the meal plan.",

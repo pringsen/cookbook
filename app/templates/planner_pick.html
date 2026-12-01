@@ -1,0 +1,90 @@
+{% extends "_bare.html" if partial else "base.html" %}
+{% from "_guest.html" import warn %}
+{% block title %}Plan a meal{% endblock %}
+{% block content %}
+{% set base = '/planner/pick?day=' ~ day.isoformat() ~ '&meal=' ~ meal ~ '&who=' ~ who|urlencode %}
+<div class="pick">
+  <div class="dh">
+    <span class="k acc">Add to {{ day.strftime('%A %d %b') }} · {{ meal }}</span>
+    <a href="{{ back }}" class="close" aria-label="Close" data-drawer-close>✕</a>
+  </div>
+  <form method="get" action="/planner/pick" class="pickwhen">
+    <input type="hidden" name="who" value="{{ who }}">
+    <input type="date" name="day" value="{{ day.isoformat() }}" aria-label="Day">
+    <select name="meal" aria-label="Meal">{% for m in meals %}<option {{ 'selected' if m == meal }}>{{ m }}</option>{% endfor %}</select>
+    <button class="btn small" data-js-hide>Change</button>
+  </form>
+
+  <h2>Who’s coming?</h2>
+  <div class="ppl">
+    {% for n in names %}<a class="chip on" href="{{ base }}&drop={{ n|urlencode }}" title="Remove {{ n }}">{{ n }} <span class="x">✕</span></a>{% endfor %}
+    {% for n in known[:8] %}<a class="chip" href="{{ base }}&add={{ n|urlencode }}">+ {{ n }}</a>{% endfor %}
+    <form method="get" action="/planner/pick" class="inline addwho">
+      <input type="hidden" name="day" value="{{ day.isoformat() }}"><input type="hidden" name="meal" value="{{ meal }}"><input type="hidden" name="who" value="{{ who }}">
+      <input name="add" list="pick-people" placeholder="+ someone else" aria-label="Add someone">
+      <datalist id="pick-people">{% for n in known %}<option value="{{ n }}">{% endfor %}</datalist>
+    </form>
+  </div>
+  {% if names %}
+  <div class="needs">
+    {% if needs or loves %}This table:
+      {% for t, g in needs %}<b>no {{ t.label|lower }}</b> ({{ g.name }}{{ ', allergic' if t.kind == 'allergy' }}){{ ' · ' if not loop.last }}{% endfor %}{% if needs and loves %}. {% endif %}
+      {% for t, g in loves %}{{ g.name }} {{ 'loves' if t.strong else 'likes' }} <b>{{ t.label|lower }}</b>{{ '; ' if not loop.last }}{% endfor %}.
+    {% endif %}
+    {% set noprof = [] %}{% for n in names %}{% if n|lower not in people|map(attribute='name')|map('lower')|list %}{% set _ = noprof.append(n) %}{% endif %}{% endfor %}
+    {% if noprof %}<span class="muted">No food notes yet for {% for n in noprof %}<a href="/guests/{{ n|urlencode }}#table">{{ n }}</a>{{ ', ' if not loop.last }}{% endfor %}.</span>{% endif %}
+  </div>
+  {% endif %}
+
+  {% if picked %}
+  <div class="confirm">
+    <div class="k acc">Before you add this</div>
+    <h3>{{ picked.title }}</h3>
+    <div class="who">For <b>{{ who }}</b></div>
+    {% for n in picked_notes %}{{ warn(n) }}{% endfor %}
+    {% if better %}
+    <div class="sep">Better fits for {{ who }}</div>
+    {% for r, notes in better %}
+    <form method="post" action="/planner/add" class="pickrow">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="day" value="{{ day.isoformat() }}"><input type="hidden" name="meal" value="{{ meal }}"><input type="hidden" name="guests" value="{{ who }}"><input type="hidden" name="recipe_id" value="{{ r.id }}">
+      <button class="ri">{% if r.image %}<img src="/media/{{ r.image }}" alt="">{% else %}<span class="noimg"></span>{% endif %}<span class="t">{{ r.title }}{% for n in notes %}<small class="{{ n.kind }}">{{ n.icon }} {{ n.guest }} {{ n.text }}</small>{% endfor %}</span></button>
+    </form>
+    {% endfor %}
+    {% endif %}
+    <div class="acts">
+      <form method="post" action="/planner/add" class="inline">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="day" value="{{ day.isoformat() }}"><input type="hidden" name="meal" value="{{ meal }}"><input type="hidden" name="guests" value="{{ who }}"><input type="hidden" name="recipe_id" value="{{ picked.id }}">
+        <button class="btn">Plan it anyway</button>
+      </form>
+      <a class="btn" href="{{ base }}" data-drawer-link>Pick something else</a>
+    </div>
+  </div>
+  {% else %}
+  <form method="get" action="/planner/pick" class="step">
+    <span>What to cook</span>
+    <input type="hidden" name="day" value="{{ day.isoformat() }}"><input type="hidden" name="meal" value="{{ meal }}"><input type="hidden" name="who" value="{{ who }}">
+    <input type="search" name="q" value="{{ q }}" placeholder="⌕ Search recipes…" aria-label="Search recipes">
+  </form>
+  {% set titles = {'love': '♥ They’ll love it', 'ok': ('✓ Fine for everyone' if people else 'Recipes'), 'swap': '! Needs a swap', 'no': '⚠ Not for this table'} %}
+  {% for key in ['love', 'ok', 'swap', 'no'] %}{% set items = groups[key] %}{% if items %}
+  <div class="grp {{ key }}">{{ titles[key] }}<small>{{ items|length }}</small></div>
+  {% for r, notes in items %}
+    {% if key in ('swap', 'no') %}
+    <a class="ri" href="{{ base }}&recipe_id={{ r.id }}" data-drawer-link>{% if r.image %}<img src="/media/{{ r.image }}" alt="" loading="lazy">{% else %}<span class="noimg"></span>{% endif %}<span class="t">{{ r.title }}{% for n in notes %}<small class="{{ n.kind }}">{{ n.icon }} {{ n.guest }} {{ n.text }}{% if n.line %} · {{ n.line }}{% endif %}</small>{% endfor %}</span></a>
+    {% else %}
+    <form method="post" action="/planner/add" class="pickrow">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="day" value="{{ day.isoformat() }}"><input type="hidden" name="meal" value="{{ meal }}"><input type="hidden" name="guests" value="{{ who }}"><input type="hidden" name="recipe_id" value="{{ r.id }}">
+      <button class="ri">{% if r.image %}<img src="/media/{{ r.image }}" alt="" loading="lazy">{% else %}<span class="noimg"></span>{% endif %}<span class="t">{{ r.title }}{% for n in notes %}<small class="{{ n.kind }}">{{ n.icon }} {{ n.guest }} {{ n.text }}</small>{% endfor %}</span></button>
+    </form>
+    {% endif %}
+  {% endfor %}
+  {% endif %}{% endfor %}
+  {% if q and not (groups.love or groups.ok or groups.swap or groups.no) %}<p class="empty">No recipe matches “{{ q }}”.</p>{% endif %}
+  <form method="post" action="/planner/add" class="stack notefrm">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="day" value="{{ day.isoformat() }}"><input type="hidden" name="meal" value="{{ meal }}"><input type="hidden" name="guests" value="{{ who }}">
+    <label>…or just a note <input name="note" placeholder="e.g. Eating out, leftovers"></label>
+    <button class="btn small">Add note</button>
+  </form>
+  {% endif %}
+</div>
+{% endblock %}

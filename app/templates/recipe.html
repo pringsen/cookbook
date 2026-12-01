@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_guest.html" import warn %}
 {% block title %}{{ r.title }}{% endblock %}
 {% block content %}
 <article class="recipe">
@@ -39,6 +40,27 @@
 
   {% if review %}{% include "_review.html" %}{% endif %}
 
+  {% if table %}
+  <section class="forbar" id="fortable">
+    <div class="fb-head">
+      <span class="k acc">{{ 'Planned' if table.plan else 'Cooking for' }}</span>
+      <b>{% if table.plan %}{{ table.plan.day.strftime('%a %d %b') }}, {{ table.plan.meal }} · for {% endif %}{% for n in table.names %}<a href="/guests/{{ n|urlencode }}">{{ n }}</a>{{ ' & ' if loop.revindex == 2 else (', ' if not loop.last) }}{% endfor %}</b>
+      <span class="sp"></span>
+      {% set probs = table.summary|rejectattr('kind', 'equalto', 'like')|list %}
+      {% if probs and ai_ready and not ai_blocked and r.kind != 'bread' %}
+      <form method="post" action="/recipes/{{ r.id }}/twists" class="inline noprint">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="steer" value="{{ table.steer }}">
+        <button class="btn small" title="Ask the AI for a twist that suits this table">Make a version for this table</button>
+      </form>
+      {% endif %}
+      <a class="linkbtn noprint" href="/recipes/{{ r.id }}?for=" title="Hide">✕</a>
+    </div>
+    {% if table.summary %}
+    <div class="fb-notes">{% for n in table.summary %}{{ warn(n, line=False) }}{% endfor %}</div>
+    {% else %}<p class="muted small">Nothing in here clashes with what you noted for {{ table.who }}.{% if not table.people %} (No food notes for them yet.){% endif %}</p>{% endif %}
+  </section>
+  {% endif %}
+
   {% if res %}
   <section class="breadsec">
     <div class="sechead"><h2>Dough</h2>
@@ -67,6 +89,7 @@
         {% if r.servings %}
         <form method="get" class="scaler noprint" action="/recipes/{{ r.id }}" data-live-form>
           <label>Servings <input type="number" name="servings" min="1" max="200" value="{{ servings }}"></label>
+          {% if request.query_params.get('for') %}<input type="hidden" name="for" value="{{ request.query_params.get('for') }}">{% endif %}
           <button class="btn small" data-js-hide>Scale</button>
         </form>
         {% endif %}
@@ -79,7 +102,7 @@
         <ul class="inglist">
           {% for line in lines %}
             {% if is_header(line) %}<li class="inghead">{{ header_text(line) }}</li>
-            {% else %}<li><label><input type="checkbox" name="item" value="{{ loop.index0 }}" checked class="noprint"> <span>{% set mk = marks.get(('i', loop.index0)) %}{% if mk %}{% for k, t in mk %}{% if k %}<span class="{{ k }}">{{ t }}</span>{% else %}{{ t }}{% endif %}{% endfor %}{% else %}{{ line }}{% endif %}</span></label></li>{% endif %}
+            {% else %}<li><label><input type="checkbox" name="item" value="{{ loop.index0 }}" checked class="noprint"> <span>{% set mk = marks.get(('i', loop.index0)) %}{% if mk %}{% for k, t in mk %}{% if k %}<span class="{{ k }}">{{ t }}</span>{% else %}{{ t }}{% endif %}{% endfor %}{% else %}{{ line }}{% endif %}</span></label>{% if table %}{% for n in table.by_line.get(loop.index0, []) %}<div class="mnote {{ n.kind }}"><b>{{ n.icon }} {{ n.guest }}</b> {{ n.text }}{% if n.swap %}<span class="sw">{{ n.swap }}</span>{% endif %}</div>{% endfor %}{% endif %}</li>{% endif %}
             {% for note in notes_at.get(('i', loop.index0), []) %}<li class="notehost">{% include "_review_note.html" %}</li>{% endfor %}
           {% else %}<li class="muted">No ingredients listed.</li>
           {% endfor %}
@@ -126,7 +149,15 @@
           <label>Meal <select name="meal">{% for m in meals %}<option {{ 'selected' if m=='dinner' }}>{{ m }}</option>{% endfor %}</select></label>
           <label>Servings <input type="number" name="servings" min="1" value="{{ servings or '' }}"></label>
         </div>
+        <label>For whom <input name="guests" list="people" placeholder="e.g. Anna, Tom" value="{{ table.who if table and not table.plan else '' }}"></label>
         <button class="btn primary">Add to meal planner</button>
+      </form>
+    </details>
+    <details class="panel" id="checkfor">
+      <summary>Check for guests</summary>
+      <form method="get" action="/recipes/{{ r.id }}#fortable" class="stack">
+        <label>Who are you cooking for? <input name="for" list="people" placeholder="e.g. Anna, Tom" value="{{ table.who if table else '' }}"></label>
+        <button class="btn">Check allergies &amp; likes</button>
       </form>
     </details>
     <details class="panel">
@@ -156,4 +187,5 @@
     </details>
   </div>
 </article>
+<datalist id="people">{% for p in people %}<option value="{{ p }}">{% endfor %}</datalist>
 {% endblock %}

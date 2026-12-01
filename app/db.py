@@ -1,3 +1,4 @@
+import json
 from datetime import date, datetime
 
 from sqlalchemy import (
@@ -270,6 +271,7 @@ class MealPlan(Base):
     recipe_id: Mapped[int | None] = mapped_column(ForeignKey("recipes.id", ondelete="CASCADE"), nullable=True)
     note: Mapped[str] = mapped_column(String(300), default="")
     servings: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    guests: Mapped[str] = mapped_column(String(500), default="")  # "for whom", same format as CookLog.guests
     cooked: Mapped[bool] = mapped_column(Boolean, default=False)
     # Whose cookbook this belongs to. Every user has their own; see "Per-user data" at the end of this file.
     owner_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
@@ -279,6 +281,31 @@ class MealPlan(Base):
     @property
     def label(self) -> str:
         return self.recipe.title if self.recipe else (self.note or "Untitled")
+
+
+class Guest(Base):
+    """Someone you cook for, as named in "for whom" on the cooking log and the meal planner. The row only exists
+    once you write down something about them: their food profile (allergies, intolerances, likes, dislikes)."""
+    __tablename__ = "guests"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(120))
+    # JSON list of {"kind": allergy|intolerance|like|dislike, "label": str, "strong": bool, "words": str, "except": str}
+    profile: Mapped[str] = mapped_column(Text, default="[]")
+    notes: Mapped[str] = mapped_column(Text, default="")
+    # Whose cookbook this belongs to. Every user has their own; see "Per-user data" at the end of this file.
+    owner_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+    @property
+    def traits(self) -> list[dict]:
+        try:
+            data = json.loads(self.profile or "[]")
+        except ValueError:
+            return []
+        return [t for t in data if isinstance(t, dict) and t.get("label")]
+
+    def set_traits(self, traits: list[dict]) -> None:
+        self.profile = json.dumps(traits, ensure_ascii=False)
 
 
 class ShoppingItem(Base):
@@ -364,7 +391,7 @@ NEW_COLUMNS = {
     },
     "cookbooks": {"owner_id": OWNER_DDL},
     "cook_logs": {"owner_id": OWNER_DDL},
-    "meal_plan": {"owner_id": OWNER_DDL},
+    "meal_plan": {"owner_id": OWNER_DDL, "guests": "VARCHAR(500) NOT NULL DEFAULT ''"},
     "shopping_items": {"owner_id": OWNER_DDL},
     "recipe_versions": {
         "source": "VARCHAR(20) NOT NULL DEFAULT ''",
@@ -439,8 +466,8 @@ def set_setting(db, key: str, value: str) -> None:
 # bound to anyone sees no owned rows at all. Reading someone else's recipe (a share link) needs an explicitly
 # unscoped session: SessionLocal(info={"all_owners": True}), used read-only.
 
-OWNED = (Recipe, Cookbook, CookLog, MealPlan, ShoppingItem)
-OWNED_TABLES = ("recipes", "cookbooks", "cook_logs", "meal_plan", "shopping_items")
+OWNED = (Recipe, Cookbook, CookLog, MealPlan, ShoppingItem, Guest)
+OWNED_TABLES = ("recipes", "cookbooks", "cook_logs", "meal_plan", "shopping_items", "guests")
 PER_USER_SETTINGS = ("pantry_staples", "kiosk_token")
 # Rows that point at recipes: class -> columns holding a recipe id.
 RECIPE_REFS = {

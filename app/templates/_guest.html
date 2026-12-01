@@ -1,0 +1,38 @@
+{# Guest book helpers: warning notes and profile pills. #}
+{% macro warn(n, who=True, line=True) -%}
+<div class="wn {{ n.kind }}{{ ' strong' if n.strong }}"><i aria-hidden="true">{{ n.icon }}</i><span>{% if who %}<b>{{ n.guest }}</b> {% endif %}{{ n.text }}{% if line and n.line and n.kind != 'like' %}<span class="ln">{{ n.line }}</span>{% endif %}</span></div>
+{%- endmacro %}
+
+{% macro pill(t) -%}
+<span class="gpill {{ t.kind }}"><b aria-hidden="true">{{ GUEST_ICON[t.kind] }}{{ GUEST_ICON[t.kind] if t.kind == 'dislike' and t.strong }}</b> {{ t.label }}{% if t.strong %} <small>{{ 'loves' if t.kind == 'like' else 'really' }}</small>{% endif %}</span>
+{%- endmacro %}
+
+{% macro guest_link(name) -%}<a href="/guests/{{ name|urlencode }}">{{ name }}</a>{%- endmacro %}
+
+{% macro year_view(yv, base, guest) -%}
+{# yv from guests.year_view; base = URL prefix that takes &year= ; guest = highlighted name or "" #}
+<div class="ystrip">
+  {% for s in yv.strip %}
+  <a class="{{ 'on' if s.year == yv.year }}" href="{{ base }}year={{ s.year }}">
+    <b>{{ s.year }}</b><small>{% if guest %}{{ s.days }} visit{{ 's' if s.days != 1 }}{% else %}{{ s.meals }} meal{{ 's' if s.meals != 1 }}{% endif %}</small>
+    <span class="bars" aria-hidden="true">{% for c in s.months %}<i class="{{ 'a' if c }}" style="height:{{ (3 + 15 * c / s.max)|round|int if c else 2 }}px"></i>{% endfor %}</span>
+  </a>
+  {% endfor %}
+</div>
+<div class="ylegend">{% if guest %}<span><i class="dot a"></i>served to {{ guest }}</span><span><i class="dot c"></i>cooked, without {{ guest }}</span>{% else %}<span><i class="dot a"></i>something was cooked</span>{% endif %}</div>
+<div class="months">
+  {% for m in yv.months %}
+  <div class="mm">
+    <h4><a href="/calendar?month={{ m.first.strftime('%Y-%m') }}{{ '&guest=' ~ guest|urlencode if guest }}">{{ m.first.strftime('%B') }}</a></h4>
+    <div class="g">
+      {% for w in m.weeks %}{% for d in w %}
+        {% if d %}{% set ls = yv.cooked.get(d) %}
+          {% if ls %}<a class="{{ 'a' if (d in yv.hit or not guest) else 'c' }}{{ ' today' if d == today }}" href="/calendar?month={{ d.strftime('%Y-%m') }}{{ '&guest=' ~ guest|urlencode if guest }}" title="{{ d.strftime('%a %d %b') }}: {% for l in ls %}{{ l.label }}{{ ' (for ' ~ l.guests ~ ')' if l.guests }}{{ '; ' if not loop.last }}{% endfor %}">{{ d.day }}</a>
+          {% else %}<span class="{{ 'today' if d == today }}">{{ d.day }}</span>{% endif %}
+        {% else %}<span></span>{% endif %}
+      {% endfor %}{% endfor %}
+    </div>
+  </div>
+  {% endfor %}
+</div>
+{%- endmacro %}
