@@ -1,0 +1,20 @@
+    <details class="panel" id="share"{{ ' open' if share_url }}>
+      <summary>Share{% if share_url %} · link is on{% endif %}</summary>
+      {% if share_url %}
+      <p class="small muted">Anyone with an account in this cookbook app who gets this link can read the recipe{{ ' and its dishes' if r.kind == 'meal' }} and save a copy in their own cookbook. They can't change yours.</p>
+      <div class="sharelink">
+        <input readonly value="{{ share_url }}" aria-label="Share link" onfocus="this.select()">
+        <button class="btn small" type="button" data-copy="{{ share_url }}">Copy link</button>
+      </div>
+      <form method="post" action="/recipes/{{ r.id }}/share" class="inline">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="stop">
+        <button class="linkbtn">Stop sharing</button> <span class="small muted">(the link stops working; copies people saved stay theirs)</span>
+      </form>
+      {% else %}
+      <p class="small muted">Make a link to send to someone who also uses this cookbook app. They can read the recipe{{ ' and its dishes' if r.kind == 'meal' }} and save their own copy. Your cookbook stays private.</p>
+      <form method="post" action="/recipes/{{ r.id }}/share">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="btn">Create share link</button>
+      </form>
+      {% endif %}
+    </details>

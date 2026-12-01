@@ -32,10 +32,15 @@
 {% if user.is_admin %}
 <section class="panel">
   <h2>People</h2>
+  <p class="muted">Everyone has their own cookbook, meal plan and shopping list, and starts with an empty one. They can share single recipes with each other by link.</p>
   <ul class="loglist">
     {% for u in users %}
-    <li><b>{{ u.name }}</b> <span class="muted">@{{ u.username }}{{ ' · admin' if u.is_admin }}{{ (' · Google: ' ~ u.google_email) if u.google_email }}</span>
-      {% if u.id != user.id %}<form method="post" action="/settings/users/{{ u.id }}/delete" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="linkbtn">remove</button></form>{% endif %}</li>
+    {% set n = recipe_counts.get(u.id, 0) %}
+    <li><b>{{ u.name }}</b> <span class="muted">@{{ u.username }}{{ ' · admin' if u.is_admin }}{{ (' · Google: ' ~ u.google_email) if u.google_email }} · {{ n }} recipe{{ 's' if n != 1 }}</span>
+      {% if u.id != user.id %}<details class="inline-confirm"><summary class="linkbtn">remove</summary>
+        <form method="post" action="/settings/users/{{ u.id }}/delete" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}">
+          <span class="small">This deletes {{ u.name }} and their whole cookbook ({{ n }} recipe{{ 's' if n != 1 }}, meal plan, shopping list, calendar).</span>
+          <button class="btn small dangerbtn">Remove {{ u.name }}</button></form></details>{% endif %}</li>
     {% endfor %}
   </ul>
   <details>
@@ -72,9 +77,8 @@
     <a class="mode {{ 'on' if mode == m }}" href="/display/{{ m }}?next=/settings%23display"><strong>{{ label }}</strong><span>{{ desc }}</span></a>
     {% endfor %}
   </div>
-  {% if user.is_admin %}
   <h3>Kitchen display</h3>
-  <p class="muted">A read-only page with the next days' meals and the shopping list, for a tablet or e-paper screen on the wall. It refreshes itself every 15 minutes. The display link works without signing in, so only put it on devices in your home.</p>
+  <p class="muted">A read-only page with your next days' meals and your shopping list, for a tablet or e-paper screen on the wall. It refreshes itself every 15 minutes. The display link works without signing in, so only put it on devices in your home.</p>
   {% if kiosk_token %}
   <p class="small">Tablet: <code class="wrap">{{ base_url }}/kitchen?token={{ kiosk_token }}&amp;display=tablet</code></p>
   <p class="small">E-paper: <code class="wrap">{{ base_url }}/kitchen?token={{ kiosk_token }}&amp;display=epaper</code></p>
@@ -85,7 +89,6 @@
   </div>
   {% else %}
   <form method="post" action="/settings/kiosk"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn">Create display link</button></form>
-  {% endif %}
   {% endif %}
 </section>
 
@@ -153,7 +156,7 @@
 
 <section class="panel">
   <h2>Backup</h2>
-  <p class="muted">Download every recipe, cookbook and calendar entry as JSON. For a full backup, snapshot the TrueNAS datasets (database and photos).</p>
+  <p class="muted">Download every recipe, cookbook and calendar entry of your cookbook as JSON. For a full backup, snapshot the TrueNAS datasets (database and photos).</p>
   <a class="btn" href="/export.json">Download export</a>
 </section>
 

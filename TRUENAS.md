@@ -53,7 +53,12 @@ Open `http://<your-NAS-IP>:8080`. You'll be asked to create the first account, w
 Under **⚙ Settings** you can:
 
 - paste your **Anthropic API key** for photo import (create one at console.anthropic.com → API keys; a photo usually costs a few cents),
-- add accounts for other people in your household.
+- add accounts for other people. Each person gets their own, empty cookbook (recipes, meal plan, shopping list),
+  and can share single recipes with others by link (recipe page › Share). People can also sign in with Google
+  (see below) if their address is in `GOOGLE_ALLOWED_EMAILS`.
+
+Updating from a version before multi-user (v1.11): nothing to do. On first start everything that exists goes to
+the first admin account (you), including your kitchen display link and pantry staples.
 
 ## Updating to a new version
 

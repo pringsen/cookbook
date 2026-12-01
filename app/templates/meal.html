@@ -6,6 +6,7 @@
     {% if r.image %}<img class="hero" src="/media/{{ r.image }}" alt="">{% endif %}
     <div class="headtext">
       <p class="kicker">Meal{% if r.cookbooks %} · <a class="muted" href="/cookbooks/{{ r.cookbooks[0].id }}">{{ r.cookbooks[0].name }}</a>{% endif %}</p>
+      {% if r.shared_by %}<p class="kicker shared-from">From {{ r.shared_by }}’s cookbook</p>{% endif %}
       <h1>{{ r.title }}</h1>
       {% if r.description %}<p class="lead">{{ r.description }}</p>{% endif %}
       <ul class="meta">
@@ -168,6 +169,7 @@
       <ul class="loglist">{% for l in logs %}<li><span class="day">{{ l.cooked_on.strftime('%d %b %Y') }}</span>{% if l.guests %} for {{ l.guests }}{% endif %}{% if l.rating %} · {{ '★' * l.rating }}{% endif %}{% if l.notes %} <span class="muted">– {{ l.notes }}</span>{% endif %}</li>{% endfor %}</ul>
     </details>
     {% endif %}
+{% include "_share_panel.html" %}
     <details class="panel danger">
       <summary>Delete meal</summary>
       <form method="post" action="/recipes/{{ r.id }}/delete">

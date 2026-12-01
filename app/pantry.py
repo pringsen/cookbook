@@ -12,7 +12,7 @@ from datetime import date
 from sqlalchemy import func, select
 
 from . import ingredients as ing
-from .db import CookLog, Recipe, Setting
+from .db import CookLog, Recipe, Setting, owner_of, user_key
 
 STAPLES_KEY = "pantry_staples"
 DEFAULT_STAPLES = ("salt, black pepper, oil, olive oil, vegetable oil, butter, sugar, flour, water, garlic, "
@@ -46,7 +46,8 @@ def terms_from(raw: str) -> list[str]:
 
 
 def staples(db) -> list[str]:
-    s = db.get(Setting, STAPLES_KEY)
+    """This person's pantry staples (setting pantry_staples:<uid>), or the defaults."""
+    s = db.get(Setting, user_key(STAPLES_KEY, owner_of(db) or 0))
     return terms_from(s.value if s and s.value.strip() else DEFAULT_STAPLES)
 
 

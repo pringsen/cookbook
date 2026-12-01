@@ -23,9 +23,9 @@ from .actions import add_recipe_to_shopping, add_to_shopping, drop_stale_suggest
 from . import ingredients as ing
 from .auth import hash_password, verify_password
 from .db import (
-    ROLES, ApiToken, CookLog, Cookbook, MealPart, MealPlan, Pairing, Recipe, RecipeReview, RecipeVersion, SessionLocal,
-    ShoppingItem, Twist, User,
-    get_setting, init_db, set_setting,
+    ROLES, ApiToken, CookLog, Cookbook, MealPart, MealPlan, OwnershipError, Pairing, Recipe, RecipeReview,
+    RecipeVersion, SessionLocal, Setting, ShoppingItem, Twist, User,
+    bind_owner, get_setting, init_db, set_setting, user_key,
 )
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -136,7 +136,8 @@ def current_user(request: Request, db) -> User:
     if not user:
         if not db.scalar(select(func.count(User.id))):
             raise Redirect("/setup")
-        raise Redirect("/login?next=" + request.url.path)
+        raise Redirect("/login?next=" + quote(request.url.path, safe="/"))
+    bind_owner(db, user.id)  # from here on this session only sees and changes this person's cookbook
     return user
 
 
@@ -422,11 +423,12 @@ async def pantry_shopping(request: Request):
 async def settings_pantry(request: Request):
     form = await read_form(request)
     with db_session() as db:
-        current_user(request, db)
+        user = current_user(request, db)
+        key = user_key(pantry.STAPLES_KEY, user.id)
         if form.get("reset"):
-            set_setting(db, pantry.STAPLES_KEY, "")
+            set_setting(db, key, "")
         else:
-            set_setting(db, pantry.STAPLES_KEY, ", ".join(pantry.terms_from(str(form.get("staples", "")))))
+            set_setting(db, key, ", ".join(pantry.terms_from(str(form.get("staples", "")))))
         db.commit()
     flash(request, "Pantry staples saved.")
     return go(str(form.get("next") or "/settings#pantry"))
@@ -438,6 +440,18 @@ def search_json(request: Request, q: str = ""):
     with db_session() as db:
         current_user(request, db)
         return JSONResponse(pantry.quick_find(db, q[:100], date.today()))
+
+
+def my_recipe_id(db, rid) -> int | None:
+    """rid if it is one of this person's recipes, else None (for ids that come from a form)."""
+    return rid if rid and db.get(Recipe, rid) else None
+
+
+def cookbook_or_404(db, bid: int) -> Cookbook:
+    b = db.get(Cookbook, bid)
+    if not b:
+        raise HTTPException(404, "Cookbook not found")
+    return b
 
 
 def recipe_or_404(db, rid: int) -> Recipe:
@@ -456,7 +470,7 @@ def dish_choices(db, exclude: int | None = None) -> list[Recipe]:
 def meal_context(db, meal_id, pairing_id=None, role: str = "") -> dict:
     """Template context for a recipe written for a meal ("Write a new dish" / "Create recipe" from an idea)."""
     meal = db.get(Recipe, meal_id) if meal_id else None
-    pairing = db.get(Pairing, pairing_id) if pairing_id else None
+    pairing = my_pairing(db, pairing_id)
     if meal and meal.kind != "meal":
         # an idea on a normal recipe: the new recipe becomes its "Serve with" dish
         return {"pair_for": meal, "pairing": pairing, "for_meal": None, "role": role or (pairing.role if pairing else "Side")}
@@ -564,7 +578,7 @@ async def recipe_create(request: Request):
 def link_new_dish(db, r: Recipe, form) -> str:
     """After saving a recipe written for a meal or from a "Serve with" idea: link it where it belongs.
     Returns the page to go back to (the meal), or ''."""
-    pairing = db.get(Pairing, to_int(form.get("pairing_id"))) if form.get("pairing_id") else None
+    pairing = my_pairing(db, to_int(form.get("pairing_id")))
     if pairing:
         pairing.side_id, pairing.title = r.id, r.title
     pair_for = db.get(Recipe, to_int(form.get("pair_for"))) if form.get("pair_for") else None
@@ -625,7 +639,8 @@ def recipe_view(request: Request, rid: int, servings: int | None = None, piece_w
             "in_meals": in_meals(db, r), "ai_ready": bool(ai_settings(db)[0]),
             "review": review, "notes_at": kitchen.notes_at(review),
             "marks": kitchen.marks(review, r, scaled=factor != 1),
-            "twists": recipe_twists(db, r), "version_count": version_count(db, r)}, user=user)
+            "twists": recipe_twists(db, r), "version_count": version_count(db, r),
+            "share_url": share_url(request, r)}, user=user)
 
 
 def in_meals(db, r: Recipe) -> list[Recipe]:
@@ -643,7 +658,7 @@ def meal_view(request: Request, db, user, r: Recipe, servings: int | None):
         "plan": plan, "missing": missing, "serve_at": serve_at if meals.parse_time(serve_at) else "",
         "total": total, "hands_on": hands_on, "ideas": meals.serve_with(r), "dishes": dish_choices(db, r.id),
         "ai_ready": bool(ai_settings(db)[0]), "cookbooks": cookbooks, "logs": r.logs[:10],
-        "times_cooked": len(r.logs), "meals": MEALS}, user=user)
+        "times_cooked": len(r.logs), "meals": MEALS, "share_url": share_url(request, r)}, user=user)
 
 
 @app.get("/recipes/{rid}/edit", response_class=HTMLResponse)
@@ -775,10 +790,109 @@ async def recipe_plan(request: Request, rid: int):
     return go(f"/planner?week={week_start(day).isoformat()}")
 
 
+# ---------------------------------------------------------------- sharing a recipe with someone else
+
+def share_url(request: Request, r: Recipe) -> str:
+    return f"{oauth.base_url(request)}/s/{r.share_token}" if r.share_token else ""
+
+
+@app.post("/recipes/{rid}/share")
+async def recipe_share(request: Request, rid: int):
+    """Turn the recipe's share link on (keeps an existing one) or off (old links stop working)."""
+    form = await read_form(request)
+    with db_session() as db:
+        current_user(request, db)
+        r = recipe_or_404(db, rid)
+        if form.get("action") == "stop":
+            r.share_token = None
+            flash(request, "Sharing stopped. The old link doesn't work any more; copies people saved stay theirs.")
+        elif not r.share_token:
+            r.share_token = secrets.token_urlsafe(16)
+            flash(request, "Share link created. Anyone who has an account here and gets the link can read the "
+                           "recipe and save a copy in their own cookbook.")
+        db.commit()
+    return go(f"/recipes/{rid}#share")
+
+
+def shared_recipe(token: str):
+    """The recipe behind a share link, read from its owner's cookbook (read-only session), or 404."""
+    src = SessionLocal(info={"all_owners": True})
+    r = src.scalar(select(Recipe).where(Recipe.share_token == token)) if token and len(token) <= 40 else None
+    if not r:
+        src.close()
+        raise HTTPException(404, "This share link doesn't work any more. Ask for a new one.")
+    return src, r
+
+
+@app.get("/s/{token}", response_class=HTMLResponse)
+def shared_view(request: Request, token: str):
+    with db_session() as db:
+        user = current_user(request, db)
+        src, r = shared_recipe(token)
+        with src:
+            owner = src.get(User, r.owner_id)
+            mine = r.owner_id == user.id
+            copies = [] if mine else list(db.scalars(select(Recipe).where(Recipe.shared_from_id == r.id)
+                                                     .order_by(Recipe.id)))
+            res, chapters = None, []
+            if r.kind == "meal":
+                chapters = meals.chapters(r)
+                lines, steps = [], []
+            elif r.kind == "bread":
+                res = bread_result(r)
+                lines, steps = ing.lines(bread.ingredients_text(res)), r.steps
+            else:
+                lines, steps = ing.lines(r.ingredients), r.steps
+            return render(request, "shared.html", {
+                "r": r, "owner": owner.name if owner else "someone", "mine": mine, "copies": copies,
+                "lines": lines, "steps": steps, "res": res, "chapters": chapters, "token": token}, user=user)
+
+
+def copy_recipe(db, src: Recipe, user: User, owner_name: str, done: dict[int, Recipe]) -> Recipe:
+    """A copy of someone's recipe in this person's cookbook. A meal brings copies of its dishes along."""
+    if src.id in done:
+        return done[src.id]
+    c = Recipe(title=src.title, description=src.description, servings=src.servings, prep_minutes=src.prep_minutes,
+               cook_minutes=src.cook_minutes, ingredients=src.ingredients, instructions=src.instructions,
+               notes=src.notes, tags=src.tags, source_url=src.source_url, image=copy_image(src.image),
+               kind=src.kind, bread=src.bread, serve_at=src.serve_at, created_by_id=user.id,
+               shared_by=owner_name[:120], shared_from_id=src.id)
+    db.add(c)
+    db.flush()
+    done[src.id] = c
+    for p in src.parts:
+        if p.recipe and p.recipe.kind != "meal":
+            dish = copy_recipe(db, p.recipe, user, owner_name, done)
+            c.parts.append(MealPart(recipe_id=dish.id, role=p.role, position=p.position, servings=p.servings))
+    return c
+
+
+@app.post("/s/{token}/save")
+async def shared_save(request: Request, token: str):
+    await read_form(request)
+    with db_session() as db:
+        user = current_user(request, db)
+        src, r = shared_recipe(token)
+        with src:
+            if r.owner_id == user.id:
+                return go(f"/recipes/{r.id}")
+            owner = src.get(User, r.owner_id)
+            c = copy_recipe(db, r, user, owner.name if owner else "", {})
+            db.commit()
+    flash(request, f"Saved “{c.title}” in your cookbook. It's your own copy now: change it as you like.")
+    return go(f"/recipes/{c.id}")
+
+
 # ---------------------------------------------------------------- meals: "Serve with" ideas
 
+def my_pairing(db, pid) -> Pairing | None:
+    """A "Serve with" idea on one of this person's recipes (the recipe lookup is scoped to them)."""
+    p = db.get(Pairing, pid) if pid else None
+    return p if p and db.get(Recipe, p.recipe_id) else None
+
+
 def pairing_or_404(db, pid: int) -> Pairing:
-    p = db.get(Pairing, pid)
+    p = my_pairing(db, pid)
     if not p:
         raise HTTPException(404, "That idea doesn't exist any more.")
     return p
@@ -866,7 +980,7 @@ async def pairing_draft(request: Request, pid: int):
     with db_session() as db:
         user = current_user(request, db)
         p = pairing_or_404(db, pid)
-        ctx_recipe = db.get(Recipe, to_int(form.get("meal_id"))) or p.recipe
+        ctx_recipe = (db.get(Recipe, to_int(form.get("meal_id"))) if to_int(form.get("meal_id")) else None) or p.recipe
         key, model = ai_settings(db)
         cookbooks = db.scalars(select(Cookbook).order_by(Cookbook.name)).all()
         note = ""
@@ -1054,7 +1168,7 @@ async def twists_suggest(request: Request, rid: int):
 
 def twist_or_404(db, tid: int) -> Twist:
     t = db.get(Twist, tid)
-    if not t:
+    if not t or not db.get(Recipe, t.recipe_id):
         raise HTTPException(404, "That twist doesn't exist any more.")
     return t
 
@@ -1321,9 +1435,7 @@ async def cookbook_create(request: Request):
 def cookbook_view(request: Request, bid: int):
     with db_session() as db:
         user = current_user(request, db)
-        b = db.get(Cookbook, bid)
-        if not b:
-            raise HTTPException(404, "Cookbook not found")
+        b = cookbook_or_404(db, bid)
         in_book = {r.id for r in b.recipes}
         others = [r for r in db.scalars(select(Recipe).order_by(Recipe.title)).all() if r.id not in in_book]
         return render(request, "cookbook.html", {"b": b, "others": others}, user=user)
@@ -1334,9 +1446,7 @@ async def cookbook_update(request: Request, bid: int):
     form = await read_form(request)
     with db_session() as db:
         current_user(request, db)
-        b = db.get(Cookbook, bid)
-        if not b:
-            raise HTTPException(404)
+        b = cookbook_or_404(db, bid)
         b.name = str(form.get("name", b.name)).strip()[:200] or b.name
         b.description = str(form.get("description", "")).strip()
         b.color = str(form.get("color") or b.color)[:20]
@@ -1350,7 +1460,7 @@ async def cookbook_add(request: Request, bid: int):
     form = await read_form(request)
     with db_session() as db:
         current_user(request, db)
-        b = db.get(Cookbook, bid)
+        b = cookbook_or_404(db, bid)
         ids = [to_int(x) for x in form.getlist("recipe")]
         for r in db.scalars(select(Recipe).where(Recipe.id.in_([i for i in ids if i]))):
             if r not in b.recipes:
@@ -1364,7 +1474,7 @@ async def cookbook_remove(request: Request, bid: int, rid: int):
     await read_form(request)
     with db_session() as db:
         current_user(request, db)
-        b = db.get(Cookbook, bid)
+        b = cookbook_or_404(db, bid)
         b.recipes = [r for r in b.recipes if r.id != rid]
         db.commit()
     return go(f"/cookbooks/{bid}")
@@ -1419,7 +1529,7 @@ async def calendar_add(request: Request):
     form = await read_form(request)
     with db_session() as db:
         user = current_user(request, db)
-        rid = to_int(form.get("recipe_id"))
+        rid = my_recipe_id(db, to_int(form.get("recipe_id")))
         title = str(form.get("title", "")).strip()
         if not rid and not title:
             flash(request, "Pick a recipe or type what you cooked.", "error")
@@ -1471,7 +1581,7 @@ async def planner_add(request: Request):
     with db_session() as db:
         current_user(request, db)
         day = to_date(form.get("day"), date.today())
-        rid = to_int(form.get("recipe_id"))
+        rid = my_recipe_id(db, to_int(form.get("recipe_id")))
         note = str(form.get("note", "")).strip()
         meal = str(form.get("meal", "dinner"))
         if rid or note:
@@ -1627,10 +1737,12 @@ def settings_context(request: Request, db, user: User) -> dict:
         "has_key": bool(key), "key_from_env": bool(config.ANTHROPIC_API_KEY),
         "key_hint": (key[:7] + "…" + key[-4:]) if len(key) > 12 else "",
         "model": model, "model_from_env": bool(config.AI_MODEL), "default_model": config.DEFAULT_AI_MODEL,
-        "users": users, "kiosk_token": get_setting(db, "kiosk_token") if user.is_admin else "",
+        "users": users, "kiosk_token": get_setting(db, user_key("kiosk_token", user.id)),
         "base_url": str(request.base_url).rstrip("/"),
         "mcp_enabled": config.MCP_ENABLED, "mcp_url": oauth.resource_url(request),
-        "connections": connections(db, user), "staples": ", ".join(pantry.staples(db))}
+        "connections": connections(db, user), "staples": ", ".join(pantry.staples(db)),
+        "recipe_counts": dict(db.execute(select(Recipe.owner_id, func.count(Recipe.id)).group_by(Recipe.owner_id)
+                                         .execution_options(all_owners=True)).all()) if user.is_admin else {}}
 
 
 def connections(db, user: User) -> list[dict]:
@@ -1740,8 +1852,18 @@ async def settings_user_delete(request: Request, uid: int):
             raise HTTPException(403)
         u = db.get(User, uid)
         if u:
-            db.delete(u)
+            images = list(db.scalars(select(Recipe.image).where(Recipe.owner_id == uid, Recipe.image != "")
+                                     .execution_options(all_owners=True)))
+            for key in ("pantry_staples", "kiosk_token"):
+                s = db.get(Setting, user_key(key, uid))
+                if s:
+                    db.delete(s)
+            name = u.name
+            db.delete(u)  # the database removes their cookbook with them (owner_id ON DELETE CASCADE)
             db.commit()
+            for img in images:
+                delete_image(img)
+            flash(request, f"Removed {name} and their cookbook.")
     return go("/settings")
 
 
@@ -1773,6 +1895,12 @@ def export_json(request: Request):
         }
         return Response(json.dumps(out, ensure_ascii=False, indent=2), media_type="application/json",
                         headers={"Content-Disposition": "attachment; filename=cookbook-export.json"})
+
+
+@app.exception_handler(OwnershipError)
+async def _ownership_error(request: Request, exc: OwnershipError):
+    log.warning("Refused a change across cookbooks on %s: %s", request.url.path, exc)
+    return render(request, "error.html", {"code": 404, "message": "That page doesn't exist."}, status=404)
 
 
 @app.exception_handler(StarletteHTTPException)
@@ -1847,11 +1975,14 @@ def cook_mode(request: Request, rid: int, step: int = 0, servings: int | None = 
             "hide_nav": True, "view": view, "all_steps": all_steps, "qb": qb}, user=user)
 
 
-def kiosk_allowed(request: Request, db, token: str) -> bool:
-    if request.session.get("uid") and db.get(User, request.session["uid"]):
-        return True
-    saved = get_setting(db, "kiosk_token")
-    return bool(saved and token and secrets.compare_digest(saved, token))
+def kiosk_owner(request: Request, db, token: str) -> int | None:
+    """Whose kitchen display to show: the owner of a valid display link, else the signed-in person."""
+    if token:
+        for s in db.scalars(select(Setting).where(Setting.key.like("kiosk_token:%"))):
+            if s.value and secrets.compare_digest(s.value, token):
+                return to_int(s.key.split(":", 1)[1])
+    uid = request.session.get("uid")
+    return uid if uid and db.get(User, uid) else None
 
 
 @app.get("/kitchen", response_class=HTMLResponse)
@@ -1859,10 +1990,12 @@ def kitchen_display(request: Request, token: str = "", refresh: int = 900, days:
     """Read-only overview for a wall tablet or e-paper screen: today's and the next days' meals and the
     shopping list. Opens with a secret display link (no login needed) or when signed in."""
     with db_session() as db:
-        if not kiosk_allowed(request, db, token):
+        owner = kiosk_owner(request, db, token)
+        if not owner:
             if not token:
                 current_user(request, db)  # redirects to login
             raise HTTPException(403, "This display link is not valid any more. Create a new one in Settings.")
+        bind_owner(db, owner)
         today = date.today()
         mode = request.query_params.get("display") or display_mode(request)
         if "days" not in request.query_params and mode == "epaper":
@@ -1905,13 +2038,12 @@ async def settings_kiosk(request: Request):
     form = await read_form(request)
     with db_session() as db:
         user = current_user(request, db)
-        if not user.is_admin:
-            raise HTTPException(403)
+        key = user_key("kiosk_token", user.id)
         if form.get("action") == "revoke":
-            set_setting(db, "kiosk_token", "")
+            set_setting(db, key, "")
             flash(request, "Display link turned off.")
         else:
-            set_setting(db, "kiosk_token", secrets.token_urlsafe(24))
+            set_setting(db, key, secrets.token_urlsafe(24))
             flash(request, "New display link created. Old links stop working.")
         db.commit()
     return go("/settings#display")

@@ -20,17 +20,19 @@ from . import bread, config, kitchen, meals, oauth
 from . import ingredients as ing
 from .actions import add_recipe_to_shopping, add_to_shopping, recipe_change
 from .db import (
-    ROLES, CookLog, Cookbook, MealPart, MealPlan, Recipe, RecipeVersion, SessionLocal, ShoppingItem, User,
+    ROLES, CookLog, Cookbook, MealPart, MealPlan, OwnershipError, Recipe, RecipeVersion, SessionLocal, ShoppingItem,
+    User, bind_owner,
 )
 
 log = logging.getLogger("cookbook.mcp")
 router = APIRouter()
 
-VERSION = "1.7"
+VERSION = "1.11"
 PROTOCOLS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
 MEALS = ["breakfast", "lunch", "dinner", "snack"]
 
-INSTRUCTIONS = """This is a self-hosted household cookbook. Recipes have ingredient lines (one per line, amount
+INSTRUCTIONS = """This is the signed-in person's own cookbook in a self-hosted cookbook app (each person who uses
+the app has their own; you only see this person's recipes, meal plan and shopping list). Recipes have ingredient lines (one per line, amount
 first, e.g. "200 g flour"; a line ending in ":" is a section header) and step lines. Kinds: "standard",
 "bread" (ingredients come from a baker's-percentage table and can't be edited here; steps and notes can) and
 "meal" (a menu made of other recipes, its "parts", each with a role like Main or Side).
@@ -688,12 +690,17 @@ def call_tool(user: User, scope: str, base: str, name: str, args: dict) -> dict:
         return {"content": [{"type": "text", "text": "This connection is read-only. To allow changes, reconnect "
                              "and tick 'Allow changes', or use a token with write access."}], "isError": True}
     with SessionLocal() as db:
+        bind_owner(db, user.id)  # the token's owner: tools only see and change that person's cookbook
         ctx = Ctx(db, db.get(User, user.id), base)
         try:
             out = t["fn"](ctx, args or {})
         except ToolError as e:
             db.rollback()
             return {"content": [{"type": "text", "text": str(e)}], "isError": True}
+        except OwnershipError:
+            db.rollback()
+            return {"content": [{"type": "text", "text": "That id is not in your cookbook. Use search_recipes to "
+                                 "find ids."}], "isError": True}
         except Exception:  # noqa: BLE001
             db.rollback()
             log.exception("MCP tool %s failed", name)

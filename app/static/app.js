@@ -5,6 +5,21 @@
   // Print button
   document.querySelectorAll("[data-print]").forEach((b) => b.addEventListener("click", () => window.print()));
 
+  // Copy a share link
+  document.querySelectorAll("[data-copy]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(b.dataset.copy);
+      } catch (e) {
+        const input = b.parentElement.querySelector("input");
+        if (input) { input.select(); document.execCommand("copy"); }
+      }
+      const was = b.textContent;
+      b.textContent = "Copied";
+      setTimeout(() => (b.textContent = was), 1600);
+    })
+  );
+
   // Show a spinner on slow forms (AI / URL import)
   document.querySelectorAll("form[data-busy]").forEach((f) =>
     f.addEventListener("submit", () => {
