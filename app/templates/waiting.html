@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Not approved' if who.status == 'declined' else 'Waiting for approval' }}{% endblock %}
+{% block mainclass %}auth{% endblock %}
+{% block content %}
+<div class="authcard">
+  <img src="/static/icon.svg" alt="" width="56" height="56">
+  {% if who.status == 'declined' %}
+  <h1 class="smallh">Sorry, {{ who.name }}</h1>
+  <p>{{ admin }} didn't approve a cookbook for this Google account.</p>
+  <p class="muted">If you think that's a mistake, ask {{ admin }} directly.</p>
+  {% else %}
+  <h1 class="smallh">Thanks, {{ who.name }}</h1>
+  <p>Your request for a cookbook is with <b>{{ admin }}</b>.</p>
+  <p class="muted">As soon as it's approved, “Continue with Google” takes you straight in. Nothing else to do.</p>
+  {% endif %}
+  <p class="authnote">Signed in with Google as <b>{{ who.google_email }}</b>. Only your name and email address are kept.</p>
+  <a class="authalt" href="/auth/google">Use a different Google account</a>
+</div>
+{% endblock %}

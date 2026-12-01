@@ -248,6 +248,8 @@ def authorize_form(request: Request):
                          state=state)
         uid = request.session.get("uid")
         user = db.get(User, uid) if uid else None
+        if user is not None and user.status != "active":
+            user = None
         if not user:
             return RedirectResponse("/login?next=" + quote(request.url.path + "?" + request.url.query, safe=""),
                                     status_code=303)
@@ -265,6 +267,8 @@ async def authorize_submit(request: Request):
         state = str(form.get("state", ""))
         uid = request.session.get("uid")
         user = db.get(User, uid) if uid else None
+        if user is not None and user.status != "active":
+            user = None
         if not user:
             raise HTTPException(403, "Sign in first.")
         if form.get("decision") != "allow":

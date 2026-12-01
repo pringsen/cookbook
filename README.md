@@ -45,7 +45,7 @@ from desktop and phone browsers on the home network.
 | Cooking calendar | Log what was cooked, on which date, **for whom** (free text, comma separated), notes and rating. Month grid view, list of the month, filter by person. Each recipe page shows how often and when it was cooked, with history. Entries can be for a recipe or free text ("Leftover stir fry"). |
 | Meal planner | Week view (Mon–Sun) with meals breakfast / lunch / dinner / snack. Add a recipe (with optional servings) or a note ("Eating out") to any day. Mark a planned meal as cooked (creates a calendar entry). Navigate weeks. |
 | Shopping list | Add ingredients from a recipe (choose which, scaled to servings), or all ingredients of a planned week in one click, or type items. Identical items are merged and quantities summed, with g/kg and ml/l/dl/cl unified. Tick items off (no page reload), remove checked, clear all, plain-text export. Each person has their own. |
-| Accounts | First visitor creates the admin account. Admin adds/removes people. Everyone can change their own password. **Every person has their own cookbook** (recipes, cookbooks, calendar, meal plan, shopping list, pantry staples, kitchen display link) and starts with an empty one; nobody sees anyone else's (6.10). Optional **Sign in with Google**: each person links their Google account in Settings, or the admin lists allowed Google addresses in `GOOGLE_ALLOWED_EMAILS` (6.9). |
+| Accounts | First visitor creates the admin account. Admin adds/removes people. Everyone can change their own password. **Every person has their own cookbook** (recipes, cookbooks, calendar, meal plan, shopping list, pantry staples, kitchen display link) and starts with an empty one; nobody sees anyone else's (6.10). Optional **Sign in with Google**: each person links their Google account in Settings, the admin lists allowed Google addresses in `GOOGLE_ALLOWED_EMAILS`, and under **Who can join** chooses whether anyone else with a Google account can join: never, after the admin approves (default), or straight away; new people get AI features only if the admin allows it (6.9). |
 | Tablet mode (iPad) | Per-device display mode with large touch targets, bigger text, ingredients pinned next to the steps, planner cards that fit portrait iPads. **Cook mode** shows one step at a time in large type with the ingredients alongside; swipe, arrow keys or big Back/Next buttons; the screen stays on (Wake Lock). |
 | E-paper mode | Per-device mode for e-ink readers and displays (Kindle, Kobo, PocketBook, Boox, reMarkable): pure black on white, no colours, shadows, photos in lists, animations or hover effects; thick borders; large serif/sans type. Cook mode shows the **whole recipe on one screen** (ingredients, levain build, method, notes) as one text flow in columns: the bigger the display, the more columns and the larger the type (Kindle portrait: 1 column, 10" panel: 2–3, 13" landscape: 3–4). "One step at a time" switches to the paged mode (plain links, works without JavaScript). On screens ≥ 1100 px wide the recipe page's method also flows into columns. |
 | Kitchen display | Read-only `/kitchen` page for a wall tablet or e-paper screen: today's and the next days' meals, the shopping list, recently cooked dishes and, where the screen has room, today's recipe in full ("Cooking today"). On e-paper it shows as many days as fit (3 / 5 / 7 by screen size); auto-refresh every 15 min. Opened with a secret display link (no login) that an admin creates or revokes in Settings. |
@@ -175,7 +175,9 @@ SQLAlchemy 2 declarative models. For SQLite, enable `PRAGMA foreign_keys=ON` on 
 `password_hash` str(255) ("" = no password, Google only) · `is_admin` bool · `created_at` datetime server default now ·
 `google_sub` str(255) nullable, unique index `ix_users_google_sub` · `google_email` str(255) nullable ·
 `google_scopes` text nullable (space separated, as granted) · `google_refresh_token` text nullable (unused until a
-feature asks for offline access, see 6.9).
+feature asks for offline access, see 6.9) · `status` str(20) default `active` (`pending` / `declined` for Google
+sign-ups waiting for or refused by the admin; only `active` people can sign in) · `ai_allowed` bool default true
+(false → `ai_settings()` returns no key for that person's requests).
 Property `name` = display_name or username.
 
 **settings**: `key` str(80) PK · `value` text. Keys used: `anthropic_api_key`, `ai_model` (shared by everyone), and
@@ -551,7 +553,26 @@ Password sign-in always stays available.
 - Who gets in: a user whose `google_sub` matches; else an address in `GOOGLE_ALLOWED_EMAILS` (`addr=username` →
   link to that existing user unless it already has another Google account; bare address or `@domain` → new user
   with username from the address' local part (made unique), display name = given name, `password_hash` "",
-  admin only if there were no users yet). Anyone else: "… may not sign in here" and back to `/login`.
+  admin only if there were no users yet). Anyone else depends on the setting `signup_mode` (Settings › **Who
+  can join**, admins only, POST `/settings/signup` with `mode`, `ai`, `max`):
+  - `closed`: "… may not sign in here", back to `/login`, nothing stored.
+  - `approval` (default): a user with `status` `pending` is created (username from the address, no password,
+    `ai_allowed` = setting `signup_ai`, default off) and the browser goes to `/auth/google/waiting` ("Thanks, Max.
+    Your request for a cookbook is with Philipp."); the session only holds `waiting_uid`, never `uid`. Signing in
+    again shows the same page; once approved the page forwards to `/auth/google` and they are in. Declined →
+    "Sorry … didn't approve". At most 25 requests wait at once; beyond that new ones are turned away.
+  - `open`: an `active` user is created and signed in at once ("Welcome, Max! This is your own cookbook."),
+    unless `signup_max` (default 10, 0 = no limit) active people already exist; then the request waits as above.
+- Admins see waiting requests in Settings › Who can join with **Approve** / **Decline** (POST
+  `/settings/signup/{uid}/approve|decline|delete`; declined ones are kept under "Declined" with "Approve after all"
+  and "Forget"), and a count badge on the ⚙ icon. People › "AI on / AI off" (POST `/settings/people/{uid}/ai`)
+  turns AI features on or off per person. `current_user`, password login and the OAuth consent page treat a
+  non-`active` user as signed out.
+- `/login` with Google on: **Continue with Google** first, a note for newcomers matching the mode, and the password
+  form folded under "Sign in with a username and password" (opened by `?password=1`, which a wrong password adds).
+- Home with an empty cookbook (no recipes, plan or log) shows a welcome: "Your cookbook, Max" with three starts
+  (from a link, write one, from a photo; the photo card says "Ask Philipp to turn on AI features" when AI is off
+  for that person).
 - `next` survives the round trip, so the Claude connector's `/oauth/authorize` → `/login?next=…` → Google →
   consent page works unchanged.
 - **Linking:** Settings › Your account: "Link Google account" (POST `/settings/google/link`, purpose `link`; any
@@ -1029,6 +1050,14 @@ OCI labels (links the package to the repo), using `GITHUB_TOKEN` with `packages:
     Google account in Settings lets it sign in; linking one that belongs to someone else is refused. The Claude
     connector flow (authorize → login with Google → consent → token → `tools/list`) still works. Without the env
     vars the button is gone and `/auth/google` is 404. Starting an older database adds the four `users.google_*` columns.
+28. Who can join (Google mocked): by default (approval) max.huber@gmail.com gets the waiting page, is not signed in,
+    and appears once (also after a second try) under "Waiting for you · 1" with a badge on ⚙, not under People.
+    A non-admin gets 403 on approve and on saving the mode. After Approve, Google sign-in lands on the welcome page
+    with the photo card saying "Ask Philipp to turn on AI features"; "AI on" for Max removes it. Decline → "didn't
+    approve" page and "Declined · 1"; Forget deletes the request. Open with "At most 3": the 3rd person gets in at
+    once, the 4th waits. Open with AI ticked → new people have `ai_allowed`. Closed → refused, nothing stored, no
+    "New here?" note. With the cap at 2 waiting requests the next is turned away. A wrong password reopens the
+    password form. Max's cookbook is empty. An older database gains `users.status` and `users.ai_allowed`.
 
 ---
 
