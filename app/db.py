@@ -2,9 +2,11 @@ from datetime import date, datetime
 
 from sqlalchemy import (
     Boolean, Column, Date, DateTime, Float, ForeignKey, Integer, String, Table, Text,
-    create_engine, event, func,
+    create_engine, event, func, select,
 )
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
+from sqlalchemy.orm import (
+    DeclarativeBase, Mapped, Session, mapped_column, relationship, sessionmaker, with_loader_criteria,
+)
 
 from . import config
 
@@ -81,6 +83,13 @@ class Recipe(Base):
     variation_of_id: Mapped[int | None] = mapped_column(
         ForeignKey("recipes.id", ondelete="SET NULL"), nullable=True, index=True)
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    # Whose cookbook this belongs to. Every user has their own; see "Per-user data" at the end of this file.
+    owner_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
+    # Share link: anyone signed in who has /s/<share_token> can read the recipe and save a copy. None = not shared.
+    share_token: Mapped[str | None] = mapped_column(String(40), nullable=True, unique=True)
+    # A copy saved from someone's share link: whose it was (name, kept if they leave) and the original's id.
+    shared_by: Mapped[str] = mapped_column(String(120), default="", server_default="")
+    shared_from_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
 
@@ -217,6 +226,8 @@ class Cookbook(Base):
     name: Mapped[str] = mapped_column(String(200))
     description: Mapped[str] = mapped_column(Text, default="")
     color: Mapped[str] = mapped_column(String(20), default="#c2410c")
+    # Whose cookbook this belongs to. Every user has their own; see "Per-user data" at the end of this file.
+    owner_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
     recipes: Mapped[list[Recipe]] = relationship(
@@ -235,10 +246,12 @@ class CookLog(Base):
     notes: Mapped[str] = mapped_column(Text, default="")
     rating: Mapped[int | None] = mapped_column(Integer, nullable=True)
     user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    # Whose cookbook this belongs to. Every user has their own; see "Per-user data" at the end of this file.
+    owner_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
     recipe: Mapped[Recipe | None] = relationship(back_populates="logs")
-    user: Mapped[User | None] = relationship()
+    user: Mapped[User | None] = relationship(foreign_keys=[user_id])
 
     @property
     def label(self) -> str:
@@ -254,6 +267,8 @@ class MealPlan(Base):
     note: Mapped[str] = mapped_column(String(300), default="")
     servings: Mapped[int | None] = mapped_column(Integer, nullable=True)
     cooked: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Whose cookbook this belongs to. Every user has their own; see "Per-user data" at the end of this file.
+    owner_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
 
     recipe: Mapped[Recipe | None] = relationship()
 
@@ -269,6 +284,8 @@ class ShoppingItem(Base):
     quantity: Mapped[float | None] = mapped_column(Float, nullable=True)
     unit: Mapped[str] = mapped_column(String(40), default="")
     note: Mapped[str] = mapped_column(String(300), default="")  # e.g. "for: Lasagne"
+    # Whose cookbook this belongs to. Every user has their own; see "Per-user data" at the end of this file.
+    owner_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
     checked: Mapped[bool] = mapped_column(Boolean, default=False)
     position: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
@@ -319,6 +336,8 @@ class ApiToken(Base):
     user: Mapped[User] = relationship()
 
 
+OWNER_DDL = "INTEGER REFERENCES users(id) ON DELETE CASCADE"
+
 # Columns added after v1.0. create_all() does not alter existing tables, so add them by hand.
 NEW_COLUMNS = {
     "users": {
@@ -332,7 +351,15 @@ NEW_COLUMNS = {
         "bread": "TEXT NOT NULL DEFAULT ''",
         "serve_at": "VARCHAR(5) NOT NULL DEFAULT ''",
         "variation_of_id": "INTEGER REFERENCES recipes(id) ON DELETE SET NULL",
+        "owner_id": OWNER_DDL,
+        "share_token": "VARCHAR(40)",
+        "shared_by": "VARCHAR(120) NOT NULL DEFAULT ''",
+        "shared_from_id": "INTEGER",
     },
+    "cookbooks": {"owner_id": OWNER_DDL},
+    "cook_logs": {"owner_id": OWNER_DDL},
+    "meal_plan": {"owner_id": OWNER_DDL},
+    "shopping_items": {"owner_id": OWNER_DDL},
     "recipe_versions": {
         "source": "VARCHAR(20) NOT NULL DEFAULT ''",
         "author_id": "INTEGER REFERENCES users(id) ON DELETE SET NULL",
@@ -351,6 +378,34 @@ def init_db() -> None:
                 if name not in have:
                     conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
         conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_google_sub ON users (google_sub)"))
+        conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_recipes_share_token ON recipes (share_token)"))
+        for table in OWNED_TABLES:
+            conn.execute(text(f"CREATE INDEX IF NOT EXISTS ix_{table}_owner_id ON {table} (owner_id)"))
+        migrate_to_multi_user(conn)
+
+
+def migrate_to_multi_user(conn) -> None:
+    """v1.11: everything made before cookbooks were per user belongs to the first admin (the person who set the
+    app up), and so do the settings that are now per user. Runs at every start; a no-op once done."""
+    from sqlalchemy import text
+    owner = conn.execute(text("SELECT id FROM users ORDER BY is_admin DESC, id LIMIT 1")).scalar()
+    if owner is None:
+        return
+    for table in OWNED_TABLES:
+        conn.execute(text(f"UPDATE {table} SET owner_id = :o WHERE owner_id IS NULL"), {"o": owner})
+    for key in PER_USER_SETTINGS:
+        old = conn.execute(text("SELECT value FROM settings WHERE key = :k"), {"k": key}).scalar()
+        if old is None:
+            continue
+        new_key = user_key(key, owner)
+        if conn.execute(text("SELECT 1 FROM settings WHERE key = :k"), {"k": new_key}).scalar() is None:
+            conn.execute(text("INSERT INTO settings (key, value) VALUES (:k, :v)"), {"k": new_key, "v": old})
+        conn.execute(text("DELETE FROM settings WHERE key = :k"), {"k": key})
+
+
+def user_key(key: str, user_id: int) -> str:
+    """Settings each person has for themselves (pantry staples, kitchen display link) are stored as key:uid."""
+    return f"{key}:{user_id}"
 
 
 def get_setting(db, key: str, default: str = "") -> str:
@@ -364,3 +419,75 @@ def set_setting(db, key: str, value: str) -> None:
         row.value = value
     else:
         db.add(Setting(key=key, value=value))
+
+
+# ---------------------------------------------------------------- Per-user data
+#
+# Each person who signs in has their own cookbook: recipes, cookbooks, cooking log, meal plan and shopping list
+# carry owner_id. Rows that hang off a recipe (meal parts, pairings, reviews, twists, versions) belong to the
+# recipe's owner. A database session is bound to one person with bind_owner(); from then on
+#   * every ORM SELECT (also db.get() and lazy loads) only sees that person's rows of the owned tables, and
+#   * every flush gives new owned rows that owner and refuses to write anything that belongs to, or points at,
+#     someone else's rows.
+# So a page or connector tool cannot reach another person's data even where it forgets a filter. A session not
+# bound to anyone sees no owned rows at all. Reading someone else's recipe (a share link) needs an explicitly
+# unscoped session: SessionLocal(info={"all_owners": True}), used read-only.
+
+OWNED = (Recipe, Cookbook, CookLog, MealPlan, ShoppingItem)
+OWNED_TABLES = ("recipes", "cookbooks", "cook_logs", "meal_plan", "shopping_items")
+PER_USER_SETTINGS = ("pantry_staples", "kiosk_token")
+# Rows that point at recipes: class -> columns holding a recipe id.
+RECIPE_REFS = {
+    Recipe: ("variation_of_id",), CookLog: ("recipe_id",), MealPlan: ("recipe_id",),
+    MealPart: ("meal_id", "recipe_id"), Pairing: ("recipe_id", "side_id"), RecipeReview: ("recipe_id",),
+    Twist: ("recipe_id", "variation_id"), RecipeVersion: ("recipe_id",),
+}
+
+
+class OwnershipError(Exception):
+    pass
+
+
+def bind_owner(db, user_id: int) -> None:
+    db.info["owner_id"] = user_id
+
+
+def owner_of(db) -> int | None:
+    return db.info.get("owner_id")
+
+
+@event.listens_for(Session, "do_orm_execute")
+def _scope_to_owner(state):
+    if not state.is_select or state.session.info.get("all_owners") or state.execution_options.get("all_owners"):
+        return  # an explicit read across cookbooks (share links, the admin's people list)
+    uid = state.session.info.get("owner_id")
+    uid = -1 if uid is None else uid   # not bound to anyone: no owned rows
+    state.statement = state.statement.options(
+        *(with_loader_criteria(m, m.owner_id == uid, include_aliases=True) for m in OWNED))
+
+
+@event.listens_for(Session, "before_flush")
+def _check_owner(session, flush_context, instances):
+    if session.info.get("all_owners"):
+        if session.new or session.dirty or session.deleted:
+            raise OwnershipError("an unscoped session is read-only")
+        return
+    uid = session.info.get("owner_id")
+    recipe_ids = set()
+    for obj in list(session.new) + list(session.dirty) + list(session.deleted):
+        if isinstance(obj, OWNED):
+            if obj.owner_id is None and obj in session.new and uid is not None:
+                obj.owner_id = uid
+            if uid is None or obj.owner_id != uid:
+                raise OwnershipError(f"{type(obj).__name__} belongs to someone else")
+        for col in RECIPE_REFS.get(type(obj), ()):
+            rid = getattr(obj, col)
+            if rid is not None and not (isinstance(obj, Recipe) and rid == obj.id):
+                recipe_ids.add(rid)
+    if recipe_ids:
+        if uid is None:
+            raise OwnershipError("not bound to a cookbook")
+        with session.no_autoflush:
+            mine = set(session.scalars(select(Recipe.id).where(Recipe.id.in_(recipe_ids))))
+        if recipe_ids - mine:
+            raise OwnershipError("refers to a recipe in someone else's cookbook")

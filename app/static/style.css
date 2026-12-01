@@ -1162,3 +1162,20 @@ body.notes-hidden .mark { background: none; box-shadow: none; }
 .mode-epaper .qf-row img { display: none; }
 .mode-epaper .searchtop { border: 2px solid #000; background: #fff; color: #000; }
 @media print { .qf, .searchtop { display: none !important; } }
+
+/* ---------- sharing a recipe (v1.11) */
+.sharelink { display: flex; gap: .5rem; align-items: center; margin: .6rem 0; }
+.sharelink input { flex: 1; min-width: 0; font: 400 .85rem var(--sans); }
+.sharebar { display: flex; flex-wrap: wrap; gap: .6rem 1rem; align-items: center; justify-content: space-between;
+  border: 1px solid var(--line); border-left: 4px solid var(--accent); background: var(--surface); border-radius: 4px;
+  padding: .7rem 1rem; margin-bottom: 1.4rem; }
+.sharebar p { margin: 0; }
+.shared .chapter { border-top: 1px solid var(--line); margin-top: 1.6rem; padding-top: 1rem; }
+.shared .chapter h2 { margin: .1rem 0 .6rem; }
+.shared-from { margin-bottom: .3rem; }
+.inline-confirm { display: inline; }
+.inline-confirm summary { display: inline; list-style: none; }
+.inline-confirm summary::-webkit-details-marker { display: none; }
+.inline-confirm[open] form { display: flex; flex-wrap: wrap; gap: .4rem .6rem; align-items: center; margin: .3rem 0 .6rem; }
+.mode-epaper .sharebar { border: 2px solid #000; border-left-width: 6px; background: #fff; }
+@media print { .sharebar { display: none; } }

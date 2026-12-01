@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block title %}{{ r.title }}{% endblock %}
+{% block content %}
+<article class="recipe shared">
+  <div class="sharebar noprint">
+    {% if mine %}
+      <p><b>This is how others see your shared recipe.</b> <a href="/recipes/{{ r.id }}">Back to your recipe</a></p>
+    {% else %}
+      <p><b>{{ owner }}</b> shared this {{ 'meal' if r.kind == 'meal' else 'recipe' }} with you.{% if copies %} You already saved it: <a href="/recipes/{{ copies[-1].id }}">open your copy</a>.{% endif %}</p>
+      <form method="post" action="/s/{{ token }}/save" class="inline">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="btn primary">{{ 'Save another copy' if copies else 'Save to my cookbook' }}</button>
+      </form>
+    {% endif %}
+  </div>
+  <div class="recipehead">
+    {% if r.image %}<img class="hero" src="/media/{{ r.image }}" alt="">{% endif %}
+    <div class="headtext">
+      <p class="kicker">{{ 'Meal' if r.kind == 'meal' else ('Bread' if r.kind == 'bread' else 'Recipe') }} · from {{ 'your' if mine else owner ~ '’s' }} cookbook</p>
+      <h1>{{ r.title }}</h1>
+      {% if r.description %}<p class="lead">{{ r.description }}</p>{% endif %}
+      <ul class="meta">
+        {% if r.prep_minutes %}<li>Prep <b>{{ r.prep_minutes|minutes }}</b></li>{% endif %}
+        {% if r.cook_minutes %}<li>Cook <b>{{ r.cook_minutes|minutes }}</b></li>{% endif %}
+        {% if res %}<li>Makes <b>{{ res.pieces }} {{ res.piece_name }}</b></li><li>Hydration <b>{{ '%g' % (res.hydration|round(1)) }}%</b></li>
+        {% elif r.servings %}<li>Serves <b>{{ r.servings }}</b></li>{% endif %}
+        {% if chapters %}<li><b>{{ chapters|length }}</b> dish{{ 'es' if chapters|length != 1 }}</li>{% endif %}
+      </ul>
+      {% if r.tag_list %}<div class="tags">{% for t in r.tag_list %}<span class="tag">{{ t }}</span>{% endfor %}</div>{% endif %}
+    </div>
+  </div>
+
+  {% if r.kind == 'meal' %}
+    {% for c in chapters %}
+    <section class="chapter">
+      <p class="kicker">{{ c.part.role }}</p>
+      <h2>{{ c.r.title }}</h2>
+      <div class="recipebody">
+        <section class="ingredients"><h3>Ingredients</h3>
+          <ul class="inglist">{% for line in c.lines %}{% if is_header(line) %}<li class="inghead">{{ header_text(line) }}</li>{% else %}<li>{{ line }}</li>{% endif %}{% else %}<li class="muted">No ingredients listed.</li>{% endfor %}</ul>
+        </section>
+        <section class="steps"><h3>Method</h3>
+          <ol>{% for s in c.r.steps %}{% if is_header(s) %}<li class="stephead">{{ header_text(s) }}</li>{% else %}<li>{{ s }}</li>{% endif %}{% else %}<li class="muted">No steps yet.</li>{% endfor %}</ol>
+        </section>
+      </div>
+    </section>
+    {% endfor %}
+    {% if r.notes %}<p class="notes">{{ r.notes }}</p>{% endif %}
+  {% else %}
+  {% if res %}<section class="breadsec"><h2>Dough</h2>{% include "_bread_table.html" %}</section>{% endif %}
+  <div class="recipebody{{ ' breadbody' if res }}">
+    {% if not res %}
+    <section class="ingredients">
+      <h2>Ingredients</h2>
+      <ul class="inglist">
+        {% for line in lines %}{% if is_header(line) %}<li class="inghead">{{ header_text(line) }}</li>{% else %}<li>{{ line }}</li>{% endif %}
+        {% else %}<li class="muted">No ingredients listed.</li>{% endfor %}
+      </ul>
+    </section>
+    {% endif %}
+    <section class="steps">
+      <h2>Method</h2>
+      <ol>{% for s in steps %}{% if is_header(s) %}<li class="stephead">{{ header_text(s) }}</li>{% else %}<li>{{ s }}</li>{% endif %}{% else %}<li class="muted">No steps yet.</li>{% endfor %}</ol>
+      {% if r.notes %}<h3>Notes</h3><p class="notes">{{ r.notes }}</p>{% endif %}
+      {% if r.source_url %}<p class="muted small source">Source: <a href="{{ r.source_url }}" rel="noopener noreferrer" target="_blank">{{ r.source_url[:80] }}</a></p>{% endif %}
+    </section>
+  </div>
+  {% endif %}
+</article>
+{% endblock %}

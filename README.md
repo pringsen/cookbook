@@ -22,7 +22,7 @@ a **recipe history** with tracked changes, who made each change, and roll back o
 
 ## 1. What it is
 
-A self-hosted web app for a household's recipes, running as two Docker containers (web app + PostgreSQL),
+A self-hosted web app for recipes where every person has their own cookbook, running as two Docker containers (web app + PostgreSQL),
 designed for **TrueNAS SCALE** ("Install via YAML" custom app) but usable on any Docker host. It is used
 from desktop and phone browsers on the home network.
 
@@ -44,12 +44,13 @@ from desktop and phone browsers on the home network.
 | Cookbooks | User-defined collections (name, description, colour). A recipe can be in several cookbooks. Add/remove recipes from either side. |
 | Cooking calendar | Log what was cooked, on which date, **for whom** (free text, comma separated), notes and rating. Month grid view, list of the month, filter by person. Each recipe page shows how often and when it was cooked, with history. Entries can be for a recipe or free text ("Leftover stir fry"). |
 | Meal planner | Week view (Mon–Sun) with meals breakfast / lunch / dinner / snack. Add a recipe (with optional servings) or a note ("Eating out") to any day. Mark a planned meal as cooked (creates a calendar entry). Navigate weeks. |
-| Shopping list | Add ingredients from a recipe (choose which, scaled to servings), or all ingredients of a planned week in one click, or type items. Identical items are merged and quantities summed, with g/kg and ml/l/dl/cl unified. Tick items off (no page reload), remove checked, clear all, plain-text export. Shared by the whole household. |
-| Accounts | First visitor creates the admin account. Admin adds/removes people. Everyone can change their own password. All data is shared by the household. Optional **Sign in with Google**: each person links their Google account in Settings, or the admin lists allowed Google addresses in `GOOGLE_ALLOWED_EMAILS` (6.9). |
+| Shopping list | Add ingredients from a recipe (choose which, scaled to servings), or all ingredients of a planned week in one click, or type items. Identical items are merged and quantities summed, with g/kg and ml/l/dl/cl unified. Tick items off (no page reload), remove checked, clear all, plain-text export. Each person has their own. |
+| Accounts | First visitor creates the admin account. Admin adds/removes people. Everyone can change their own password. **Every person has their own cookbook** (recipes, cookbooks, calendar, meal plan, shopping list, pantry staples, kitchen display link) and starts with an empty one; nobody sees anyone else's (6.10). Optional **Sign in with Google**: each person links their Google account in Settings, or the admin lists allowed Google addresses in `GOOGLE_ALLOWED_EMAILS` (6.9). |
 | Tablet mode (iPad) | Per-device display mode with large touch targets, bigger text, ingredients pinned next to the steps, planner cards that fit portrait iPads. **Cook mode** shows one step at a time in large type with the ingredients alongside; swipe, arrow keys or big Back/Next buttons; the screen stays on (Wake Lock). |
 | E-paper mode | Per-device mode for e-ink readers and displays (Kindle, Kobo, PocketBook, Boox, reMarkable): pure black on white, no colours, shadows, photos in lists, animations or hover effects; thick borders; large serif/sans type. Cook mode shows the **whole recipe on one screen** (ingredients, levain build, method, notes) as one text flow in columns: the bigger the display, the more columns and the larger the type (Kindle portrait: 1 column, 10" panel: 2–3, 13" landscape: 3–4). "One step at a time" switches to the paged mode (plain links, works without JavaScript). On screens ≥ 1100 px wide the recipe page's method also flows into columns. |
 | Kitchen display | Read-only `/kitchen` page for a wall tablet or e-paper screen: today's and the next days' meals, the shopping list, recently cooked dishes and, where the screen has room, today's recipe in full ("Cooking today"). On e-paper it shows as many days as fit (3 / 5 / 7 by screen size); auto-refresh every 15 min. Opened with a secret display link (no login) that an admin creates or revokes in Settings. |
 | Claude connector (MCP) | A remote MCP server at `/mcp` (streamable HTTP) so the household can use the cookbook from Claude (claude.ai web, desktop and phone apps, Claude Code) as a custom connector. Sign-in is OAuth 2.1 against the cookbook's own accounts: Claude registers itself, the person signs in and presses **Allow** (with an "Allow changes" switch for read-only access). Fallback: personal access tokens from Settings (`Authorization: Bearer cbk_…` or `?token=cbk_…`). 22 tools: overview, search, full recipes (scaled), history, cooking log, meal plan, shopping list; create / update recipes and meals, precise line edits, restore versions, cookbooks, log cooked, plan / move / remove meals, shopping list add / from recipe / from plan / tick / remove. Recipe changes go through the same path as the edit form, so the earlier version is kept in History (source *Claude connector*, by the signed-in person). Recipes can't be deleted through it. Settings › Claude connector shows the URL, connected apps and tokens (disconnect any). |
+| Sharing a recipe | "Share" on a recipe or meal makes a link (`/s/<token>`). Anyone with an account who opens it (after signing in) sees the recipe read-only with "<name> shared this recipe with you" and **Save to my cookbook**, which puts an independent copy in their own cookbook (a meal brings copies of its dishes; the photo is copied). The copy shows "From <name>'s cookbook". The owner can stop sharing; the link then 404s and saved copies stay. |
 | Settings | Anthropic API key and model (admin only; env vars override), people, password, JSON export. |
 | Backup | `/export.json` download of all recipes, cookbooks and calendar entries; dataset snapshots on TrueNAS. |
 
@@ -176,8 +177,9 @@ SQLAlchemy 2 declarative models. For SQLite, enable `PRAGMA foreign_keys=ON` on 
 feature asks for offline access, see 6.9).
 Property `name` = display_name or username.
 
-**settings**: `key` str(80) PK · `value` text. Keys used: `anthropic_api_key`, `ai_model`, `kiosk_token`
-(secret for the kitchen display link; empty = turned off).
+**settings**: `key` str(80) PK · `value` text. Keys used: `anthropic_api_key`, `ai_model` (shared by everyone), and
+per person (`user_key(key, uid)` = `key:uid`): `kiosk_token:<uid>` (secret for that person's kitchen display link;
+empty = turned off), `pantry_staples:<uid>`.
 Helpers `get_setting(db, key, default)` and `set_setting(db, key, value)`.
 
 **recipes**: `id` · `title` str(300) indexed · `description` text · `servings` int null · `prep_minutes` int null ·
@@ -251,6 +253,11 @@ Property `label` = recipe title or note.
 
 **shopping_items**: `id` · `name` str(300) · `quantity` float null · `unit` str(40) (canonical unit, see 6) ·
 `note` str(300) (e.g. recipe names the item came from) · `checked` bool · `position` int · `created_at`.
+
+**Owner (v1.11).** `recipes`, `cookbooks`, `cook_logs`, `meal_plan` and `shopping_items` also have `owner_id` FK users
+ON DELETE CASCADE, indexed (nullable only for the migration). `recipes` also has `share_token` str(40) nullable, unique
+index `ix_recipes_share_token` · `shared_by` str(120) default "" (name of the person a copy came from) ·
+`shared_from_id` int nullable, indexed, no FK (the original's id, in someone else's cookbook). See 6.10.
 
 ---
 
@@ -559,6 +566,32 @@ scopes and any refresh token on the user. A future shopping-list sync with Googl
 `google.TASKS_SCOPE` (`https://www.googleapis.com/auth/tasks`) from a "Connect Google Tasks" button and use
 `users.google_refresh_token`; sign-in itself never asks for more than `openid email profile`.
 
+### 6.10 Per-person cookbooks and sharing (`app/db.py`, `main.py`)
+
+- **Scoping is enforced in the database layer, not per query.** `bind_owner(db, uid)` binds a session to a person
+  (`current_user()` does it for every page, `mcp_server.call_tool` for the token's owner, `/kitchen` for the display
+  link's owner). A `do_orm_execute` listener adds `with_loader_criteria(M, M.owner_id == uid)` for every owned model
+  to every ORM SELECT, so `db.get()`, joins, aggregates and lazy loads only see that person's rows; an unbound
+  session sees no owned rows. A `before_flush` listener gives new owned rows the bound owner and raises
+  `OwnershipError` (rendered as 404; an MCP tool error "That id is not in your cookbook") if a write touches
+  someone else's row, or if any row points at a recipe that is not the owner's (`RECIPE_REFS`: plan/log
+  `recipe_id`, meal parts, pairings, reviews, twists, versions, `variation_of_id`). Child rows of recipes (parts,
+  pairings, twists…) are looked up through their recipe (`my_pairing`, `twist_or_404`); recipe ids from forms are
+  checked with `my_recipe_id`.
+- Explicit reads across cookbooks: `SessionLocal(info={"all_owners": True})` (read-only; flushing raises) or
+  `.execution_options(all_owners=True)` on one statement. Used only by share links and the admin's people list.
+- **Migration** (`migrate_to_multi_user`, every start, no-op once done): rows with `owner_id IS NULL` go to the
+  first admin (lowest id), and the old global `pantry_staples` / `kiosk_token` settings become that admin's, so
+  the existing display link keeps working.
+- New people (admin adds them, or Google auto-creates them) start with an empty cookbook. Removing a person deletes
+  their cookbook (DB cascade), their per-person settings and their photos; the confirm shows how many recipes.
+- AI key/model stay global (admin). The kitchen display link is per person (any person can create theirs).
+- **Share links**: `share_token = token_urlsafe(16)`. `/s/<token>` needs sign-in (login redirect keeps `next`);
+  the owner sees a preview ("This is how others see…"); others see the read-only recipe (meal: each dish as a
+  chapter; bread: the dough table) and Save (or "open your copy" / "Save another copy" if they have one, found by
+  `shared_from_id`). `copy_recipe` copies content fields, tags, source URL, kind, bread spec, serve time and the photo
+  (new file); not rating, favourite, cookbooks, history, pairings, reviews or twists. Meals copy their dishes too.
+
 ## 7. Spec: AI integration (`app/ai.py`)
 
 - Key and model: env var wins, else Settings table, else model `claude-opus-5-5`.
@@ -680,7 +713,9 @@ session. Errors render `error.html` with code and friendly text.
 | GET `/display/{standard|tablet|epaper}?next=/path` | set the per-device display mode cookie, redirect back |
 | GET `/recipes/{id}/cook?step=N&servings=S` (bread also `&piece_weight=G` or `&total=G`) | cook mode (step 0 = ingredients, 1..n = steps; out-of-range steps are clamped) |
 | GET `/kitchen?token=T&display=tablet|epaper&refresh=900&days=3` | kitchen display; allowed when signed in or with a valid token; invalid token → 403; no token and not signed in → login |
-| POST `/settings/kiosk` (admin) | create a new display link token (`action=revoke` turns it off) |
+| POST `/settings/kiosk` | create a new display link token for yourself (`action=revoke` turns it off); the link shows its owner's meals and list |
+| POST `/recipes/{id}/share` (`action=stop`) | create the share link (keeps an existing one) / stop sharing |
+| GET `/s/{token}`, POST `/s/{token}/save` | shared recipe (sign-in needed) / save a copy in your own cookbook (6.10) |
 | `/static/*`, `/media/*` | static files and uploaded images (`DATA_DIR/uploads`) |
 
 Uploaded/imported images: EXIF-rotated, RGB, max 1600 px, saved as `<uuid4hex>.jpg` (JPEG q85). Never accept
@@ -890,7 +925,9 @@ OCI labels (links the package to the repo), using `GITHUB_TOKEN` with `packages:
 - Sign in with Google: state + nonce + PKCE, verified email required, only linked accounts or addresses in
   `GOOGLE_ALLOWED_EMAILS`; the sign-in asks only for `openid email profile` and stores no Google tokens.
 - The kitchen display link contains a random token and works without login (read-only: meals, shopping list,
-  recent calendar entries). Only admins can create, rotate or turn it off.
+  recent calendar entries) of the person who made it. Each person creates, rotates or turns off their own.
+- Per-person cookbooks are enforced for every ORM query and write of a bound session (6.10), including the Claude
+  connector. Share tokens are 22 random URL-safe characters and only work for signed-in people.
 - CSRF token on every POST; SameSite=Lax session cookie; scrypt password hashes; secret key kept in the data folder.
 - The Anthropic key is stored in the database (Settings) or in the compose env; only admins can change it and
   the UI only shows its first 7 and last 4 characters.
