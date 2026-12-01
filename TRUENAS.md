@@ -141,6 +141,66 @@ settings.
   "Authorization: Bearer cbk_…"`.
 - `MCP_ENABLED: "false"` in the YAML turns the connector off completely.
 
+## Sign in with Google (optional)
+
+Lets everyone sign in with their Google account instead of a password. Password sign-in keeps working.
+Google only sends people back to an `https://` address (or `localhost`), so do this after the app has its
+public address (**Connect Claude → step 1 and 2** above: `PUBLIC_URL` set, `SECURE_COOKIES: "true"`).
+
+### 1. Create the OAuth client in Google Cloud (once, about 10 minutes)
+
+1. Open [console.cloud.google.com](https://console.cloud.google.com), sign in, and create a project
+   (project picker at the top → **New project**, name it `Cookbook`). Select it.
+2. **APIs & Services → OAuth consent screen** (newer consoles call it **Google Auth Platform**) → **Get started**:
+   - App name `Cookbook`, user support email: your address. Audience: **External**. Contact email: yours. Create.
+   - **Data access**: nothing to add (sign-in only needs the basic `openid`, `email`, `profile` scopes).
+   - **Audience**: while the app is in *Testing*, only addresses listed under **Test users** can sign in, and
+     they must sign in again every 7 days. Either add each household member as a test user, or press
+     **Publish app**: for an app that only uses these basic scopes Google does not require a review, and anyone
+     with a Google account may *try*; the cookbook itself still only lets in the accounts you allow (step 3).
+3. **APIs & Services → Credentials** (or **Clients**) → **Create credentials → OAuth client ID**:
+   - Application type **Web application**, name `Cookbook on TrueNAS`.
+   - **Authorized redirect URIs** → add `https://cookbook.example.com/auth/google/callback` (your `PUBLIC_URL`
+     plus `/auth/google/callback`, exactly). To also test at home with `http://localhost:8080`, add
+     `http://localhost:8080/auth/google/callback` too; plain `http://<NAS-IP>` is not accepted by Google.
+   - **Create**. Copy the **Client ID** (`….apps.googleusercontent.com`) and **Client secret** (`GOCSPX-…`).
+     Keep the secret private, like a password.
+
+### 2. Add them to the app
+
+In **Apps → cookbook → Edit**, add to the app's environment:
+
+```yaml
+      GOOGLE_CLIENT_ID: "1234567890-abc….apps.googleusercontent.com"
+      GOOGLE_CLIENT_SECRET: "GOCSPX-…"
+      # Who may sign in with Google without linking first (comma separated, see below):
+      GOOGLE_ALLOWED_EMAILS: "philipp@gmail.com=philipp, partner@gmail.com"
+```
+
+Save; the app restarts and the sign-in page shows **Sign in with Google**.
+
+### 3. Decide who may sign in
+
+- **Link existing accounts (simplest):** sign in with your password, open **Settings → Your account → Link
+  Google account**. From then on that Google account signs you in. Every household member can do this
+  themselves; `GOOGLE_ALLOWED_EMAILS` can stay empty.
+- **`GOOGLE_ALLOWED_EMAILS`**, comma separated:
+  - `philipp@gmail.com=philipp`: this Google address signs in as the existing user `philipp` (linked on
+    first use). Use your own username, shown under **Settings → People** as `@username`.
+  - `partner@gmail.com`: gets a new account on first Google sign-in (not an admin).
+  - `@example.com`: anyone with an address at that Google Workspace domain gets an account.
+- Any other Google account is turned away with "may not sign in here". Removing someone in **Settings →
+  People** removes their access; also take their address out of `GOOGLE_ALLOWED_EMAILS`, or they get a
+  fresh account on their next Google sign-in.
+- On a brand-new install with `GOOGLE_ALLOWED_EMAILS` set, the setup page offers **Set up with Google**; the
+  first allowed account becomes the admin.
+
+People who only use Google have no password; they can set one in **Settings → Your account** (needed before
+they can unlink Google).
+
+The Claude connector works the same with Google: when Claude asks you to sign in, choose **Sign in with Google**
+and you land on the **Allow** page as before.
+
 ## Troubleshooting
 
 - **App keeps restarting / "Could not connect to the database":** the password in `POSTGRES_PASSWORD` and in `DATABASE_URL` must match and contain only letters and digits. If you changed the password after the first start, the database still has the old one: either put the old one back, or stop the app, empty the `postgres` dataset (this deletes all data!) and start again.
@@ -149,6 +209,12 @@ settings.
 - **Logs:** Apps → cookbook → the container's **View Logs** icon.
 - **Claude says it couldn't connect / the sign-in window shows an error:** open `https://<your address>/.well-known/oauth-authorization-server` in a browser; the addresses in it must start with your public `https://` address. If they show `http://` or the NAS IP, set `PUBLIC_URL` (step 2 above). If the page doesn't load, check the tunnel / proxy, and that Cloudflare Access or Bot Fight Mode isn't blocking it.
 - **Claude connected but can't change anything:** the connection is read-only. Disconnect it in Settings → Claude connector and connect again with "Allow changes" ticked.
+- **Google says "Error 400: redirect_uri_mismatch":** the redirect URI in the Google Cloud client must be
+  exactly `PUBLIC_URL` + `/auth/google/callback` (same `https`, host, no trailing slash). Check `PUBLIC_URL`.
+- **Google says "Access blocked: … has not completed the Google verification process":** the consent screen is
+  in Testing and that address isn't a test user. Add it under Audience → Test users, or publish the app.
+- **"… may not sign in here" after choosing a Google account:** link it in Settings (signed in with the
+  password) or add it to `GOOGLE_ALLOWED_EMAILS`.
 - **Photo import says the key was rejected:** check the key under Settings, and that your Anthropic account has credit.
 
 ## Without GitHub

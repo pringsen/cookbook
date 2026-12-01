@@ -33,6 +33,9 @@ services:
       SECURE_COOKIES: ${SECURE_COOKIES:-false}
       PUBLIC_URL: ${PUBLIC_URL:-}
       MCP_ENABLED: ${MCP_ENABLED:-true}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GOOGLE_ALLOWED_EMAILS: ${GOOGLE_ALLOWED_EMAILS:-}
     volumes:
       - ./data/app:/data
     ports:

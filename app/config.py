@@ -28,6 +28,24 @@ MCP_ENABLED = os.environ.get("MCP_ENABLED", "true").lower() != "false"
 MCP_REDIRECT_HOSTS = ["claude.ai", "claude.com", "localhost", "127.0.0.1"] + [
     h.strip().lower() for h in os.environ.get("MCP_REDIRECT_HOSTS", "").split(",") if h.strip()]
 
+# Sign in with Google (optional; see TRUENAS.md). Both must be set to show the button.
+GOOGLE_CLIENT_ID = os.environ.get("GOOGLE_CLIENT_ID", "").strip()
+GOOGLE_CLIENT_SECRET = os.environ.get("GOOGLE_CLIENT_SECRET", "").strip()
+
+
+def _allowed_emails(raw: str) -> list[tuple[str, str]]:
+    """"anna@gmail.com=anna, ben@gmail.com, @example.com" -> [(address or @domain, username or "")]."""
+    out = []
+    for item in raw.replace(";", ",").replace("\n", ",").split(","):
+        email, _, username = item.strip().partition("=")
+        if email.strip():
+            out.append((email.strip().lower(), username.strip().lower()))
+    return out
+
+
+# Google accounts that may sign in without being linked first. "address=username" links to that existing user.
+GOOGLE_ALLOWED_EMAILS = _allowed_emails(os.environ.get("GOOGLE_ALLOWED_EMAILS", ""))
+
 
 def ensure_dirs() -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)

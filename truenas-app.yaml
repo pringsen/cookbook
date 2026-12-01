@@ -37,6 +37,10 @@ services:
       SECURE_COOKIES: "false"
       # For the Claude connector: your public HTTPS address (see TRUENAS.md), and SECURE_COOKIES "true".
       PUBLIC_URL: ""
+      # Optional "Sign in with Google" (see TRUENAS.md): OAuth client from Google Cloud, and who may sign in.
+      GOOGLE_CLIENT_ID: ""
+      GOOGLE_CLIENT_SECRET: ""
+      GOOGLE_ALLOWED_EMAILS: ""
     volumes:
       - /mnt/tank/apps/cookbook/data:/data
     ports:

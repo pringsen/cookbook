@@ -157,6 +157,13 @@ legend { font-weight: 600; padding: 0 .3rem; }
 .authcard { width: 100%; max-width: 380px; background: var(--surface); padding: 2rem; border-radius: 18px; box-shadow: var(--shadow); text-align: center; }
 .authcard form { text-align: left; margin-top: 1.25rem; }
 .auth .flash { max-width: 380px; width: 100%; }
+.authcard .btn.google { display: flex; align-items: center; justify-content: center; gap: .6rem; width: 100%; margin-top: 1.25rem; }
+.authcard .or { display: flex; align-items: center; gap: .75rem; margin: 1.25rem 0 0; color: var(--muted, #888); font-size: .9rem; }
+.authcard .or::before, .authcard .or::after { content: ""; flex: 1; border-top: 1px solid currentColor; opacity: .35; }
+.authcard .or + form { margin-top: .75rem; }
+.gacct { margin-bottom: 1.5rem; padding-bottom: 1.25rem; border-bottom: 1px solid var(--line, #e5dccd); }
+.gacct p { margin: 0 0 .6rem; }
+.mode-epaper .btn.google svg { filter: grayscale(1); }
 
 /* ---------- home ---------- */
 .stats { display: flex; gap: .75rem; flex-wrap: wrap; margin: 0 0 2rem; }

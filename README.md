@@ -45,7 +45,7 @@ from desktop and phone browsers on the home network.
 | Cooking calendar | Log what was cooked, on which date, **for whom** (free text, comma separated), notes and rating. Month grid view, list of the month, filter by person. Each recipe page shows how often and when it was cooked, with history. Entries can be for a recipe or free text ("Leftover stir fry"). |
 | Meal planner | Week view (Mon–Sun) with meals breakfast / lunch / dinner / snack. Add a recipe (with optional servings) or a note ("Eating out") to any day. Mark a planned meal as cooked (creates a calendar entry). Navigate weeks. |
 | Shopping list | Add ingredients from a recipe (choose which, scaled to servings), or all ingredients of a planned week in one click, or type items. Identical items are merged and quantities summed, with g/kg and ml/l/dl/cl unified. Tick items off (no page reload), remove checked, clear all, plain-text export. Shared by the whole household. |
-| Accounts | First visitor creates the admin account. Admin adds/removes people. Everyone can change their own password. All data is shared by the household. |
+| Accounts | First visitor creates the admin account. Admin adds/removes people. Everyone can change their own password. All data is shared by the household. Optional **Sign in with Google**: each person links their Google account in Settings, or the admin lists allowed Google addresses in `GOOGLE_ALLOWED_EMAILS` (6.9). |
 | Tablet mode (iPad) | Per-device display mode with large touch targets, bigger text, ingredients pinned next to the steps, planner cards that fit portrait iPads. **Cook mode** shows one step at a time in large type with the ingredients alongside; swipe, arrow keys or big Back/Next buttons; the screen stays on (Wake Lock). |
 | E-paper mode | Per-device mode for e-ink readers and displays (Kindle, Kobo, PocketBook, Boox, reMarkable): pure black on white, no colours, shadows, photos in lists, animations or hover effects; thick borders; large serif/sans type. Cook mode shows the **whole recipe on one screen** (ingredients, levain build, method, notes) as one text flow in columns: the bigger the display, the more columns and the larger the type (Kindle portrait: 1 column, 10" panel: 2–3, 13" landscape: 3–4). "One step at a time" switches to the paged mode (plain links, works without JavaScript). On screens ≥ 1100 px wide the recipe page's method also flows into columns. |
 | Kitchen display | Read-only `/kitchen` page for a wall tablet or e-paper screen: today's and the next days' meals, the shopping list, recently cooked dishes and, where the screen has room, today's recipe in full ("Cooking today"). On e-paper it shows as many days as fit (3 / 5 / 7 by screen size); auto-refresh every 15 min. Opened with a secret display link (no login) that an admin creates or revokes in Settings. |
@@ -120,6 +120,7 @@ cookbook/
     ├── pantry.py              # "What can I cook?" ingredient matching + quick find results (6.6d)
     ├── actions.py             # changes shared by web and MCP: shopping merge, recipe_change() versioning
     ├── oauth.py               # OAuth 2.1 server for the Claude connector + bearer token check (6.8)
+    ├── google.py              # Sign in with Google (OpenID Connect client) (6.9)
     ├── mcp_server.py          # remote MCP server at /mcp: JSON-RPC, tool definitions (6.8)
     ├── main.py                # FastAPI app, all routes, helpers
     ├── static/  style.css, app.js, icon.svg,
@@ -154,6 +155,8 @@ cookbook/
 | `TZ` | `UTC` | Container time zone; "today" uses local date. |
 | `PUBLIC_URL` | empty | Public HTTPS address, e.g. `https://cookbook.example.com`. Used in OAuth metadata and the connector URL. Empty = taken from each request (`Host` / `X-Forwarded-Proto`). |
 | `MCP_ENABLED` | `true` | `false` turns `/mcp` off (404). |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | empty | OAuth client from Google Cloud (type *Web application*). Both set → "Sign in with Google" appears (6.9). |
+| `GOOGLE_ALLOWED_EMAILS` | empty | Google accounts that may sign in without linking first, comma separated: `anna@gmail.com=anna` links that address to the existing user `anna`; `ben@gmail.com` or `@example.com` (whole domain) get a new non-admin account on first sign-in (admin if it is the very first account). Empty = only accounts linked in Settings. |
 | `MCP_REDIRECT_HOSTS` | empty | Extra hosts (comma separated) an OAuth client may redirect back to. Always allowed: `claude.ai`, `claude.com` (and subdomains), `localhost`, `127.0.0.1`. `*` allows any. |
 | `PUID` / `PGID` | `568` / `568` | User the app process runs as (TrueNAS `apps` user). Used by the entrypoint. |
 
@@ -167,7 +170,10 @@ On start-up: create `DATA_DIR` and `DATA_DIR/uploads`; call `init_db()` with up 
 SQLAlchemy 2 declarative models. For SQLite, enable `PRAGMA foreign_keys=ON` on connect.
 
 **users**: `id` PK · `username` str(80) unique, indexed, stored lower-case · `display_name` str(120) default "" ·
-`password_hash` str(255) · `is_admin` bool · `created_at` datetime server default now.
+`password_hash` str(255) ("" = no password, Google only) · `is_admin` bool · `created_at` datetime server default now ·
+`google_sub` str(255) nullable, unique index `ix_users_google_sub` · `google_email` str(255) nullable ·
+`google_scopes` text nullable (space separated, as granted) · `google_refresh_token` text nullable (unused until a
+feature asks for offline access, see 6.9).
 Property `name` = display_name or username.
 
 **settings**: `key` str(80) PK · `value` text. Keys used: `anthropic_api_key`, `ai_model`, `kiosk_token`
@@ -520,6 +526,39 @@ returns `changed_by` and `source` with each version.
 **Login throttle.** Because the app is reachable from the internet for the connector, `/login` refuses after
 10 wrong passwords per client address or 30 per username in 15 minutes (in memory).
 
+### 6.9 Sign in with Google (`app/google.py`)
+
+Enabled when `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are set; otherwise no button and `/auth/google*` → 404.
+Password sign-in always stays available.
+
+**Flow** (OpenID Connect authorization code flow, Google as identity provider):
+- `GET /auth/google?next=<local path>` stores `{state, nonce, PKCE verifier, purpose, next, time}` in the session
+  and redirects to `https://accounts.google.com/o/oauth2/v2/auth` with scope `openid email profile`,
+  `code_challenge_method=S256`, `include_granted_scopes=true`, `prompt=select_account`. Redirect URI is
+  `<PUBLIC_URL or request base URL>/auth/google/callback`.
+- `GET /auth/google/callback` checks state (and that the flow is < 10 min old), exchanges the code at
+  `https://oauth2.googleapis.com/token` with the client secret and verifier, and reads the ID token's claims. The
+  token comes straight from Google over TLS, so its signature is not checked (OIDC Core 3.1.3.7); `iss`
+  (accounts.google.com), `aud` (= client id), `exp`, `nonce` are. `email_verified` must be true.
+- Who gets in: a user whose `google_sub` matches; else an address in `GOOGLE_ALLOWED_EMAILS` (`addr=username` →
+  link to that existing user unless it already has another Google account; bare address or `@domain` → new user
+  with username from the address' local part (made unique), display name = given name, `password_hash` "",
+  admin only if there were no users yet). Anyone else: "… may not sign in here" and back to `/login`.
+- `next` survives the round trip, so the Claude connector's `/oauth/authorize` → `/login?next=…` → Google →
+  consent page works unchanged.
+- **Linking:** Settings › Your account: "Link Google account" (POST `/settings/google/link`, purpose `link`; any
+  Google account, not limited by the allow list; refused if it is linked to someone else). "Unlink" (POST
+  `/settings/google/unlink`) only when the person has a password. People without a password can set one there
+  without entering a current one.
+- The People list shows each person's linked Google address. `/setup` shows "Set up with Google" when
+  `GOOGLE_ALLOWED_EMAILS` is set.
+
+**Ready for more Google scopes.** `google.start(request, purpose, next, scopes=[…], offline=True)` asks for extra
+scopes with incremental authorization (`access_type=offline`, `prompt=consent`) and the callback saves the granted
+scopes and any refresh token on the user. A future shopping-list sync with Google Tasks would call it with
+`google.TASKS_SCOPE` (`https://www.googleapis.com/auth/tasks`) from a "Connect Google Tasks" button and use
+`users.google_refresh_token`; sign-in itself never asks for more than `openid email profile`.
+
 ## 7. Spec: AI integration (`app/ai.py`)
 
 - Key and model: env var wins, else Settings table, else model `claude-opus-5-5`.
@@ -608,6 +647,7 @@ session. Errors render `error.html` with code and friendly text.
 | GET `/healthz` | `{"ok": true}` (Docker healthcheck) |
 | GET/POST `/setup` | create first user (admin); only while no users exist; password ≥ 8 chars |
 | GET/POST `/login`, POST `/logout` | sign in/out; `next` must be a local path |
+| GET `/auth/google?next=`, GET `/auth/google/callback`, POST `/settings/google/link`, POST `/settings/google/unlink` | Sign in with Google and linking (6.9) |
 | GET `/` | home: counts (recipes, cookbooks, unchecked shopping items), next 7 days of plan, 8 newest recipes, 6 latest calendar entries |
 | GET `/pantry?have=a, b&add=x&remove=y` | "What can I cook?" (6.6d); POST `/pantry/shopping` (`rid`, `have`) puts that recipe's missing lines on the shopping list; POST `/settings/pantry` (`staples`, or `reset`) |
 | GET `/search.json?q=` | quick find results as JSON (6.6d) |
@@ -847,6 +887,8 @@ OCI labels (links the package to the repo), using `GITHUB_TOKEN` with `packages:
 - Claude connector: OAuth with PKCE S256 only, single-use 10-minute codes, rotating refresh tokens, redirect URIs
   limited to Claude's hosts by default; codes and tokens are stored as SHA-256 hashes; `/mcp` never accepts the
   session cookie; read-only connections are possible; every connection can be disconnected in Settings.
+- Sign in with Google: state + nonce + PKCE, verified email required, only linked accounts or addresses in
+  `GOOGLE_ALLOWED_EMAILS`; the sign-in asks only for `openid email profile` and stores no Google tokens.
 - The kitchen display link contains a random token and works without login (read-only: meals, shopping list,
   recent calendar entries). Only admins can create, rotate or turn it off.
 - CSRF token on every POST; SameSite=Lax session cookie; scrypt password hashes; secret key kept in the data folder.
@@ -934,6 +976,14 @@ OCI labels (links the package to the repo), using `GITHUB_TOKEN` with `packages:
     tatin, "In the ingredients" the recipes with tomatoes (line shown, word marked); ↓↓ Enter opens the third,
     Ctrl+K "feta" Shift+Enter opens cook mode; "Add lentils to the shopping list" adds it without leaving the page;
     `/recipes/3#plan` opens the Plan panel.
+27. Sign in with Google (Google's token endpoint mocked): with `GOOGLE_ALLOWED_EMAILS="philipp@gmail.com=philipp,
+    @family.example"`, `/login` shows "Sign in with Google"; signing in as philipp@gmail.com links the existing
+    admin and returns to `next`; anna.b@family.example gets a new non-admin `anna.b` without a password (Settings
+    says "Set password", Unlink is disabled until one is set); stranger@gmail.com is refused; a wrong state, nonce
+    or audience, or an unverified email, signs nobody in; `next=//evil.com` lands on `/`. Linking an unlisted
+    Google account in Settings lets it sign in; linking one that belongs to someone else is refused. The Claude
+    connector flow (authorize → login with Google → consent → token → `tools/list`) still works. Without the env
+    vars the button is gone and `/auth/google` is 404. Starting an older database adds the four `users.google_*` columns.
 
 ---
 

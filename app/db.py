@@ -38,6 +38,11 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(String(255))
     is_admin: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    # Sign in with Google (app/google.py). password_hash is "" for people who only use Google.
+    google_sub: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    google_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    google_scopes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    google_refresh_token: Mapped[str | None] = mapped_column(Text, nullable=True)  # only for future scopes
 
     @property
     def name(self) -> str:
@@ -316,6 +321,12 @@ class ApiToken(Base):
 
 # Columns added after v1.0. create_all() does not alter existing tables, so add them by hand.
 NEW_COLUMNS = {
+    "users": {
+        "google_sub": "VARCHAR(255)",
+        "google_email": "VARCHAR(255)",
+        "google_scopes": "TEXT",
+        "google_refresh_token": "TEXT",
+    },
     "recipes": {
         "kind": "VARCHAR(20) NOT NULL DEFAULT 'standard'",
         "bread": "TEXT NOT NULL DEFAULT ''",
@@ -339,6 +350,7 @@ def init_db() -> None:
             for name, ddl in cols.items():
                 if name not in have:
                     conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
+        conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_google_sub ON users (google_sub)"))
 
 
 def get_setting(db, key: str, default: str = "") -> str:
