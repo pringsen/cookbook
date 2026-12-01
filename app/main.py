@@ -18,7 +18,7 @@ from sqlalchemy import func, or_, select
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import ai, bread, config, history, importer, kitchen, meals, oauth, pantry
+from . import ai, bread, config, google, history, importer, kitchen, meals, oauth, pantry
 from .actions import add_recipe_to_shopping, add_to_shopping, drop_stale_suggestions, recipe_change
 from . import ingredients as ing
 from .auth import hash_password, verify_password
@@ -148,6 +148,8 @@ def render(request: Request, name: str, ctx: dict | None = None, status: int = 2
     ctx["flashes"] = request.session.pop("flash", [])
     ctx["today"] = date.today()
     ctx.setdefault("mode", display_mode(request))
+    ctx["google_login"] = google.enabled()
+    ctx["google_setup"] = google.enabled() and bool(config.GOOGLE_ALLOWED_EMAILS)
     return templates.TemplateResponse(request, name, ctx, status_code=status)
 
 
@@ -1697,7 +1699,7 @@ async def settings_password(request: Request):
     form = await read_form(request)
     with db_session() as db:
         user = current_user(request, db)
-        if not verify_password(str(form.get("current", "")), user.password_hash):
+        if user.password_hash and not verify_password(str(form.get("current", "")), user.password_hash):
             flash(request, "Your current password is not correct.", "error")
         elif len(str(form.get("new", ""))) < 8:
             flash(request, "The new password needs at least 8 characters.", "error")
@@ -1932,6 +1934,7 @@ def levain_calculator(request: Request, target: float = 45, s: float = 1, w: flo
 from . import mcp_server  # noqa: E402
 
 app.include_router(oauth.router)
+app.include_router(google.router)
 app.include_router(mcp_server.router)
 
 # Machine endpoints for MCP clients may be called from other origins (e.g. a browser-based MCP client).
