@@ -1,0 +1,123 @@
+{% extends "base.html" %}
+{% from "_guest.html" import warn, pill, year_view %}
+{% block title %}{{ name }} · Guest book{% endblock %}
+{% block content %}
+{% set url = '/guests/' ~ name|urlencode %}
+<p class="crumb"><a href="/calendar">Calendar</a> › <a href="/guests">Guest book</a></p>
+<div class="gb-head">
+  <h1>{{ name }}</h1>
+  <div class="sub">
+    {% if gb.logs %}Guest since <b>{{ gb.logs[0].cooked_on.strftime('%B %Y') }}</b> · {{ gb.visits }} visit{{ 's' if gb.visits != 1 }} · {{ gb.logs|length }} dish{{ 'es' if gb.logs|length != 1 }}<br>
+    Last time: {{ last.label }}, {{ last.cooked_on.strftime('%d %b %Y') }} ({{ cooked_ago(last.cooked_on, today)[7:] }})
+    {% else %}Nothing served yet. Write “{{ name }}” in “for whom” when you plan or log a meal.{% endif %}
+  </div>
+  <span class="sp"></span>
+  <span class="seg" role="tablist">
+    <a href="{{ url }}" class="{{ 'on' if view == 'meals' }}" role="tab">Meals</a>
+    <a href="{{ url }}?view=year" class="{{ 'on' if view == 'year' }}" role="tab">Year</a>
+  </span>
+  {% if view == 'year' %}
+  <span class="yrpager"><a class="btn small" href="{{ url }}?view=year&year={{ yv.year - 1 }}" aria-label="Previous year">‹</a><b>{{ yv.year }}</b><a class="btn small" href="{{ url }}?view=year&year={{ yv.year + 1 }}" aria-label="Next year">›</a></span>
+  {% endif %}
+</div>
+
+<div class="gb">
+  <div class="gbmain">
+  {% if view == 'year' %}
+    {{ year_view(yv, url ~ '?view=year&', name) }}
+  {% else %}
+    {% for y, visits in gb.years %}
+    {% set n = namespace(d=0) %}{% for d, ls in visits %}{% set n.d = n.d + ls|length %}{% endfor %}
+    <div class="yr">{{ y }}<small>{{ visits|length }} visit{{ 's' if visits|length != 1 }} · {{ n.d }} dish{{ 'es' if n.d != 1 }}</small></div>
+    {% for d, ls in visits %}
+    <div class="visit">
+      <div class="dt">{{ d.day }} {{ d.strftime('%b') }}<span>{{ d.strftime('%A') }}</span></div>
+      <div>
+        {% for l in ls %}
+        <div class="dish">
+          {% if l.recipe and l.recipe.image %}<img src="/media/{{ l.recipe.image }}" alt="" loading="lazy">{% else %}<span class="noimg"></span>{% endif %}
+          {% if l.recipe %}<a href="/recipes/{{ l.recipe.id }}">{{ l.label }}</a>{% else %}<b>{{ l.label }}</b>{% endif %}
+          {% set c = gb.counts.get(l.label|lower, 1) %}{% if c > 1 %}<span class="again">served {{ c }}×</span>{% endif %}
+          {% if l.rating %}<span class="stars">{{ '★' * l.rating }}</span>{% endif %}
+        </div>
+        {% endfor %}
+        {% set others = [] %}{% for l in ls %}{% for p in guest_names(l.guests) %}{% if p|lower != name|lower and p not in others %}{% set _ = others.append(p) %}{% endif %}{% endfor %}{% endfor %}
+        <div class="gmeta">{% if others %}with {% for p in others %}<a href="/guests/{{ p|urlencode }}">{{ p }}</a>{{ ', ' if not loop.last }}{% endfor %}{% else %}just {{ name }}{% endif %}</div>
+        {% for l in ls if l.notes %}<div class="note">“{{ l.notes }}”</div>{% endfor %}
+      </div>
+    </div>
+    {% endfor %}
+    {% else %}
+    <p class="empty">No meals for {{ name }} in the calendar yet.</p>
+    {% endfor %}
+  {% endif %}
+  </div>
+
+  <aside class="side">
+    <section class="gcard" id="table">
+      <div class="ch"><span class="k">At the table</span></div>
+      {% set traits = g.traits if g else [] %}
+      {% for kind in ['allergy', 'intolerance', 'like', 'dislike'] %}
+      <div class="row"><span class="lab">{{ 'Loves & likes' if kind == 'like' else GUEST_KIND[kind] }}</span>
+        <div>{% set ns = namespace(any=false) %}
+          {% for t in traits %}{% if t.kind == kind %}{% set ns.any = true %}
+          <form method="post" action="{{ url }}/traits/{{ loop.index0 }}/delete" class="inline pillform">
+            <input type="hidden" name="csrf" value="{{ csrf }}">{{ pill(t) }}<button class="linkbtn" aria-label="Remove {{ t.label }}" title="Remove">×</button>
+          </form>{% endif %}{% endfor %}
+          {% if not ns.any %}<span class="none">{{ 'nothing known' if kind in ('allergy', 'intolerance') else '–' }}</span>{% endif %}
+        </div>
+      </div>
+      {% endfor %}
+      <details class="addtrait">
+        <summary>＋ Add allergy, intolerance, like or dislike</summary>
+        <form method="post" action="{{ url }}/traits" class="stack">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <div class="row2">
+            <select name="kind" aria-label="Kind">
+              <option value="allergy">Allergic to</option><option value="intolerance">Intolerant to</option>
+              <option value="dislike">Dislikes</option><option value="like">Likes</option>
+            </select>
+            <input name="label" list="allergens" placeholder="e.g. Eggs, Lactose, Mushrooms" required maxlength="80" aria-label="What">
+          </div>
+          <datalist id="allergens">{% for a in common_allergies %}<option value="{{ a }}">{% endfor %}{% for a in common_intolerances if a not in common_allergies %}<option value="{{ a }}">{% endfor %}</datalist>
+          <label class="check"><input type="checkbox" name="strong" value="1"> Really (loves it / can’t stand it): warn when planning</label>
+          <label>Also matches <input name="words" placeholder="optional, e.g. porcini, champignons"></label>
+          <label>Doesn’t count <input name="except" placeholder="optional, e.g. aged cheese"></label>
+          <button class="btn small primary">Add</button>
+        </form>
+      </details>
+      <p class="hint">Allergies and intolerances always warn when you plan a meal for {{ name }}; likes and dislikes only when they are strong.</p>
+      <details class="addtrait"{{ ' open' if g and g.notes }}>
+        <summary>Notes</summary>
+        <form method="post" action="{{ url }}/notes" class="stack">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <textarea name="notes" rows="3" placeholder="e.g. Prefers it not too spicy">{{ g.notes if g else '' }}</textarea>
+          <button class="btn small">Save notes</button>
+        </form>
+      </details>
+    </section>
+
+    {% if coming %}
+    <h3>Coming up</h3>
+    {% for e, ws in coming %}
+    <div class="up"><a href="{{ '/recipes/%d' % e.recipe.id if e.recipe else '/planner?week=' ~ e.day.isoformat() }}" class="upt">{{ e.day.strftime('%a %d %b') }} · {{ e.label }}</a>
+      {% for n in ws %}{{ warn(n, who=False) }}{% endfor %}</div>
+    {% endfor %}
+    {% endif %}
+
+    {% if favs %}
+    <h3>Favourites</h3>
+    <ul class="dl">{% for f in favs %}<li>{% if f.recipe %}<a href="/recipes/{{ f.recipe.id }}">{{ f.label }}</a>{% else %}{{ f.label }}{% endif %}<span class="ldots"></span><small>{% if f.n > 1 %}{{ f.n }}× {% endif %}{% if f.rating %}<span class="stars">{{ '★' * f.rating }}</span>{% endif %}</small></li>{% endfor %}</ul>
+    {% endif %}
+    {% if fresh %}
+    <h3>Never served to {{ name }}</h3>
+    <ul class="dl">{% for r in fresh %}<li><a href="/recipes/{{ r.id }}?for={{ name|urlencode }}">{{ r.title }}</a><span class="ldots"></span><small>{% if r.rating %}<span class="stars">{{ '★' * r.rating }}</span>{% endif %}</small></li>{% endfor %}</ul>
+    {% endif %}
+    <a class="btn primary wide" href="/planner/pick?who={{ name|urlencode }}">Plan a meal for {{ name }}</a>
+    {% if view == 'year' %}
+    <h3>{{ name }} in {{ yv.year }}</h3>
+    <ul class="ylist">{% for l in yv.list %}<li><span>{{ l.cooked_on.strftime('%d %b') }}</span>{% if l.recipe %}<a href="/recipes/{{ l.recipe.id }}">{{ l.label }}</a>{% else %}{{ l.label }}{% endif %}</li>{% else %}<li class="muted">Nothing this year.</li>{% endfor %}</ul>
+    {% endif %}
+  </aside>
+</div>
+{% endblock %}

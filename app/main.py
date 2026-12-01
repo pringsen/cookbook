@@ -18,12 +18,12 @@ from sqlalchemy import func, or_, select
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import ai, bread, config, google, history, importer, kitchen, meals, oauth, pantry
+from . import ai, bread, config, google, guests, history, importer, kitchen, meals, oauth, pantry
 from .actions import add_recipe_to_shopping, add_to_shopping, drop_stale_suggestions, recipe_change
 from . import ingredients as ing
 from .auth import hash_password, verify_password
 from .db import (
-    ROLES, ApiToken, CookLog, Cookbook, MealPart, MealPlan, OwnershipError, Pairing, Recipe, RecipeReview,
+    ROLES, ApiToken, CookLog, Cookbook, Guest, MealPart, MealPlan, OwnershipError, Pairing, Recipe, RecipeReview,
     RecipeVersion, SessionLocal, Setting, ShoppingItem, Twist, User,
     bind_owner, get_setting, init_db, owner_of, set_setting, user_key,
 )
@@ -111,6 +111,9 @@ templates.env.globals["amount"] = ing.display_amount
 templates.env.filters["grams"] = bread.g
 templates.env.globals["ROLES"] = ROLES
 templates.env.globals["cooked_ago"] = pantry.ago
+templates.env.globals["guest_names"] = guests.split_names
+templates.env.globals["GUEST_KIND"] = guests.KIND_LABEL
+templates.env.globals["GUEST_ICON"] = guests.ICON
 templates.env.globals["meal_minutes"] = meals.meal_minutes
 templates.env.globals["IMPACT"] = kitchen.IMPACT_LABEL
 templates.env.globals["twist_change_label"] = kitchen.twist_change_label
@@ -668,6 +671,7 @@ def recipe_view(request: Request, rid: int, servings: int | None = None, piece_w
             lines = [ing.scale_line(l, factor) for l in ing.lines(r.ingredients)]
         cookbooks = db.scalars(select(Cookbook).order_by(Cookbook.name)).all()
         review = kitchen.review_data(latest_review(db, r), r)
+        table = guest_table(request, db, r, lines)
         return render(request, "recipe.html", {
             "r": r, "lines": lines, "servings": servings or r.servings, "factor": factor, "res": res,
             "piece_weight": piece_weight, "total": total,
@@ -677,7 +681,33 @@ def recipe_view(request: Request, rid: int, servings: int | None = None, piece_w
             "review": review, "notes_at": kitchen.notes_at(review),
             "marks": kitchen.marks(review, r, scaled=factor != 1),
             "twists": recipe_twists(db, r), "version_count": version_count(db, r),
-            "share_url": share_url(request, r)}, user=user)
+            "share_url": share_url(request, r), "table": table,
+            "people": guests.known_names(db)}, user=user)
+
+
+def guest_table(request: Request, db, r: Recipe, lines: list[str]) -> dict | None:
+    """Who this recipe is being cooked for: ?for=Anna,Tom, else the next time it is planned with guests.
+    Returns the people, their notes per ingredient line, and the plan entry it came from."""
+    want = request.query_params.get("for")
+    plan = None
+    if want is None:
+        plan = db.scalars(select(MealPlan).where(MealPlan.recipe_id == r.id, MealPlan.day >= date.today(),
+                                                 MealPlan.cooked.is_(False), MealPlan.guests != "")
+                          .order_by(MealPlan.day, MealPlan.id).limit(1)).first()
+        want = plan.guests if plan else ""
+    names = guests.split_names(want)
+    if not names:
+        return None
+    people = guests.profiles(db, names)
+    notes = [n for n in guests.check(r, people, lines) if n.warns]
+    by_line: dict[int, list] = {}
+    for n in notes:
+        if n.index >= 0:
+            by_line.setdefault(n.index, []).append(n)
+    return {"names": names, "who": ", ".join(names), "plan": plan, "people": people, "by_line": by_line,
+            "whole": [n for n in notes if n.index < 0], "summary": guests.summary(notes),
+            "steer": "Make it suit these guests: " + "; ".join(
+                f"{n.guest} {n.text}" for n in guests.summary(notes) if n.kind != "like")[:290]}
 
 
 def in_meals(db, r: Recipe) -> list[Recipe]:
@@ -820,10 +850,13 @@ async def recipe_plan(request: Request, rid: int):
         r = recipe_or_404(db, rid)
         day = to_date(form.get("day"), date.today())
         meal = str(form.get("meal", "dinner"))
-        db.add(MealPlan(day=day, meal=meal if meal in MEALS else "dinner", recipe_id=r.id,
-                        servings=to_int(form.get("servings"))))
+        e = MealPlan(day=day, meal=meal if meal in MEALS else "dinner", recipe_id=r.id,
+                     servings=to_int(form.get("servings")),
+                     guests=guests.join_names(guests.split_names(str(form.get("guests", "")))))
+        db.add(e)
         db.commit()
-    flash(request, f"Planned for {day.strftime('%a %d %b')}.")
+        flash(request, f"Planned for {day.strftime('%a %d %b')}.")
+        warn_flash(request, db, e)
     return go(f"/planner?week={week_start(day).isoformat()}")
 
 
@@ -1533,9 +1566,18 @@ async def cookbook_delete(request: Request, bid: int):
 # ---------------------------------------------------------------- cooking calendar
 
 @app.get("/calendar", response_class=HTMLResponse)
-def calendar_view(request: Request, month: str = "", guest: str = ""):
+def calendar_view(request: Request, month: str = "", guest: str = "", view: str = "", year: int | None = None):
     with db_session() as db:
         user = current_user(request, db)
+        people = guests.known_names(db)
+        recipes = db.scalars(select(Recipe).order_by(Recipe.title)).all()
+        if view == "year":
+            all_logs = db.scalars(select(CookLog).order_by(CookLog.cooked_on, CookLog.id)).all()
+            y = year or date.today().year
+            return render(request, "calendar.html", {
+                "view": "year", "yv": guests.year_view(all_logs, guest, y), "guest": guest, "people": people,
+                "profile": guests.get(db, guest) if guest else None, "recipes": recipes,
+                "first": date(y, 1, 1)}, user=user)
         try:
             first = datetime.strptime(month, "%Y-%m").date() if month else date.today().replace(day=1)
         except ValueError:
@@ -1544,21 +1586,118 @@ def calendar_view(request: Request, month: str = "", guest: str = ""):
         last = first.replace(day=days_in)
         stmt = select(CookLog).where(CookLog.cooked_on >= first, CookLog.cooked_on <= last)
         if guest:
-            stmt = stmt.where(CookLog.guests.ilike(f"%{guest}%"))
-        logs = db.scalars(stmt.order_by(CookLog.cooked_on, CookLog.id)).all()
+            stmt = stmt.where(func.lower(CookLog.guests).contains(guest.lower()))
+        logs = [l for l in db.scalars(stmt.order_by(CookLog.cooked_on, CookLog.id))
+                if not guest or guests.has_name(l.guests, guest)]
         by_day: dict[date, list] = {}
         for l in logs:
             by_day.setdefault(l.cooked_on, []).append(l)
         weeks = cal.Calendar(firstweekday=0).monthdatescalendar(first.year, first.month)
         prev_m = (first - timedelta(days=1)).replace(day=1)
         next_m = last + timedelta(days=1)
-        recipes = db.scalars(select(Recipe).order_by(Recipe.title)).all()
-        # Everyone you have cooked for, for quick filtering / autocomplete.
-        people = sorted({p.strip() for (g,) in db.execute(select(CookLog.guests)) for p in (g or "").split(",")
-                         if p.strip()}, key=str.lower)
         return render(request, "calendar.html", {
-            "first": first, "weeks": weeks, "by_day": by_day, "logs": logs, "prev_m": prev_m,
+            "view": "month", "first": first, "weeks": weeks, "by_day": by_day, "logs": logs, "prev_m": prev_m,
             "next_m": next_m, "recipes": recipes, "people": people, "guest": guest}, user=user)
+
+
+# ---------------------------------------------------------------- guest book
+
+@app.get("/guests", response_class=HTMLResponse)
+def guest_book(request: Request):
+    with db_session() as db:
+        user = current_user(request, db)
+        rows = []
+        logs = db.scalars(select(CookLog).where(CookLog.guests != "").order_by(CookLog.cooked_on, CookLog.id)).all()
+        for name in guests.known_names(db):
+            mine = [l for l in logs if guests.has_name(l.guests, name)]
+            rows.append({"name": name, "n": len(mine), "first": mine[0].cooked_on if mine else None,
+                         "last": mine[-1] if mine else None, "guest": guests.get(db, name)})
+        total = db.scalar(select(func.count(CookLog.id)))
+        first = db.scalar(select(func.min(CookLog.cooked_on)))
+        return render(request, "guests.html", {"rows": rows, "total": total, "since": first}, user=user)
+
+
+@app.post("/guests/new")
+async def guest_new(request: Request):
+    form = await read_form(request)
+    name = " ".join(str(form.get("name", "")).replace(",", " ").split())[:120]
+    if not name:
+        return go("/guests")
+    with db_session() as db:
+        current_user(request, db)
+        guests.get_or_create(db, name)
+        db.commit()
+    return go(f"/guests/{quote(name)}")
+
+
+@app.get("/guests/{name}", response_class=HTMLResponse)
+def guest_page(request: Request, name: str, view: str = "", year: int | None = None):
+    with db_session() as db:
+        user = current_user(request, db)
+        name = " ".join(unquote(name).split())
+        gb = guests.book(db, name)
+        if gb.guest:
+            name = gb.guest.name
+        elif gb.logs:
+            name = next(n for n in guests.split_names(gb.logs[-1].guests) if n.lower() == name.lower())
+        today = date.today()
+        coming = []
+        for e in guests.plans_for(db, name, today):
+            coming.append((e, guests.warnings(e.recipe, [gb.guest]) if e.recipe and gb.guest else []))
+        ctx = {"gb": gb, "name": name, "g": gb.guest, "coming": coming, "view": "year" if view == "year" else "meals",
+               "favs": guests.favourites(gb.logs), "fresh": guests.never_served(db, gb.logs, gb.guest),
+               "common_allergies": guests.COMMON_ALLERGIES, "common_intolerances": guests.COMMON_INTOLERANCES,
+               "last": gb.logs[-1] if gb.logs else None}
+        if ctx["view"] == "year":
+            all_logs = db.scalars(select(CookLog).order_by(CookLog.cooked_on, CookLog.id)).all()
+            y = year or (gb.logs[-1].cooked_on.year if gb.logs else today.year)
+            ctx["yv"] = guests.year_view(all_logs, name, y)
+        return render(request, "guest.html", ctx, user=user)
+
+
+@app.post("/guests/{name}/traits")
+async def guest_trait_add(request: Request, name: str):
+    form = await read_form(request)
+    name = " ".join(unquote(name).split())
+    t = guests.parse_traits_form(form)
+    with db_session() as db:
+        current_user(request, db)
+        if not t:
+            flash(request, "Say what it is, e.g. “Eggs” or “Mushrooms”.", "error")
+        else:
+            g = guests.get_or_create(db, name)
+            traits = [x for x in g.traits if not (x.get("kind") == t["kind"] and
+                                                   x.get("label", "").lower() == t["label"].lower())]
+            g.set_traits(traits + [t])
+            db.commit()
+    return go(f"/guests/{quote(name)}#table")
+
+
+@app.post("/guests/{name}/traits/{i}/delete")
+async def guest_trait_delete(request: Request, name: str, i: int):
+    await read_form(request)
+    name = " ".join(unquote(name).split())
+    with db_session() as db:
+        current_user(request, db)
+        g = guests.get(db, name)
+        if g and 0 <= i < len(g.traits):
+            traits = g.traits
+            traits.pop(i)
+            g.set_traits(traits)
+            db.commit()
+    return go(f"/guests/{quote(name)}#table")
+
+
+@app.post("/guests/{name}/notes")
+async def guest_notes(request: Request, name: str):
+    form = await read_form(request)
+    name = " ".join(unquote(name).split())
+    with db_session() as db:
+        current_user(request, db)
+        g = guests.get_or_create(db, name)
+        g.notes = str(form.get("notes", "")).strip()[:2000]
+        db.commit()
+    return go(f"/guests/{quote(name)}#table")
 
 
 @app.post("/calendar/new")
@@ -1605,11 +1744,62 @@ def planner(request: Request, week: str = ""):
         grid: dict[tuple, list] = {}
         for e in entries:
             grid.setdefault((e.day, e.meal), []).append(e)
-        recipes = db.scalars(select(Recipe).order_by(Recipe.title)).all()
         return render(request, "planner.html", {
-            "days": days, "grid": grid, "meals": MEALS, "ws": ws, "recipes": recipes,
+            "days": days, "grid": grid, "meals": MEALS, "ws": ws, "warn": plan_warnings(db, entries),
             "prev_w": ws - timedelta(days=7), "next_w": ws + timedelta(days=7),
-            "has_entries": bool(entries)}, user=user)
+            "has_entries": bool(entries), "people": guests.known_names(db)}, user=user)
+
+
+def plan_warnings(db, entries) -> dict[int, list]:
+    """Planner entry id -> warnings for the people it is planned for."""
+    out = {}
+    for e in entries:
+        names = guests.split_names(e.guests)
+        if e.recipe and names:
+            out[e.id] = guests.warnings(e.recipe, guests.profiles(db, names))
+    return out
+
+
+def pick_groups(db, people: list) -> dict[str, list]:
+    """Every recipe sorted for this table: love / ok / swap / no, each with its notes."""
+    groups: dict[str, list] = {"love": [], "ok": [], "swap": [], "no": []}
+    for r in db.scalars(select(Recipe).order_by(Recipe.title)):
+        notes = guests.summary(guests.check(r, people)) if people else []
+        shown = [n for n in notes if n.warns or n.kind == "like"]
+        groups[guests.verdict(notes)].append((r, shown))
+    return groups
+
+
+@app.get("/planner/pick", response_class=HTMLResponse)
+def planner_pick(request: Request, day: str = "", meal: str = "dinner", who: str = "", add: str = "",
+                 drop: str = "", q: str = "", recipe_id: int | None = None, partial: int = 0):
+    """Add to the planner: say who is coming, then pick from recipes sorted by what suits them."""
+    with db_session() as db:
+        user = current_user(request, db)
+        d = to_date(day, date.today())
+        meal = meal if meal in MEALS else "dinner"
+        names = [n for n in guests.split_names(who + "," + add) if n.lower() != drop.strip().lower()]
+        people = guests.profiles(db, names)
+        groups = pick_groups(db, people)
+        if q.strip():
+            ql = q.strip().lower()
+            groups = {k: [x for x in v if ql in x[0].title.lower()] for k, v in groups.items()}
+        picked, picked_notes, better = None, [], []
+        rid = my_recipe_id(db, recipe_id)
+        if rid:
+            picked = db.get(Recipe, rid)
+            picked_notes = guests.warnings(picked, people)
+            better = (groups["love"] + groups["ok"])[:3]
+        needs = [(n, g) for g in people for n in g.traits
+                 if n.get("kind") in ("allergy", "intolerance") or (n.get("kind") == "dislike" and n.get("strong"))]
+        loves = [(n, g) for g in people for n in g.traits if n.get("kind") == "like"]
+        return render(request, "planner_pick.html", {
+            "day": d, "meal": meal, "meals": MEALS, "names": names, "who": guests.join_names(names),
+            "people": people, "known": [n for n in guests.known_names(db) if n.lower() not in
+                                        {x.lower() for x in names}],
+            "groups": groups, "q": q, "picked": picked, "picked_notes": picked_notes, "better": better,
+            "needs": needs, "loves": loves, "partial": bool(partial),
+            "back": f"/planner?week={week_start(d).isoformat()}"}, user=user)
 
 
 @app.post("/planner/add")
@@ -1621,11 +1811,37 @@ async def planner_add(request: Request):
         rid = my_recipe_id(db, to_int(form.get("recipe_id")))
         note = str(form.get("note", "")).strip()
         meal = str(form.get("meal", "dinner"))
+        who = guests.join_names(guests.split_names(str(form.get("guests", ""))))
         if rid or note:
-            db.add(MealPlan(day=day, meal=meal if meal in MEALS else "dinner", recipe_id=rid, note=note,
-                            servings=to_int(form.get("servings"))))
+            e = MealPlan(day=day, meal=meal if meal in MEALS else "dinner", recipe_id=rid, note=note,
+                         servings=to_int(form.get("servings")), guests=who)
+            db.add(e)
             db.commit()
+            warn_flash(request, db, e)
     return go(f"/planner?week={week_start(day).isoformat()}")
+
+
+def warn_flash(request: Request, db, e: MealPlan) -> None:
+    if not (e.recipe and e.guests):
+        return
+    ws = [n for n in guests.warnings(e.recipe, guests.profiles(db, guests.split_names(e.guests)))
+          if n.kind != "like"]
+    if ws:
+        flash(request, f"Heads-up for “{e.label}”: " + "; ".join(f"{n.guest} {n.text}" for n in ws) + ".", "error")
+
+
+@app.post("/planner/{pid}/guests")
+async def planner_guests(request: Request, pid: int):
+    form = await read_form(request)
+    with db_session() as db:
+        current_user(request, db)
+        e = db.get(MealPlan, pid)
+        if not e:
+            return go("/planner")
+        e.guests = guests.join_names(guests.split_names(str(form.get("guests", ""))))
+        db.commit()
+        warn_flash(request, db, e)
+        return go(f"/planner?week={week_start(e.day).isoformat()}")
 
 
 @app.post("/planner/{pid}/delete")
@@ -1666,7 +1882,7 @@ async def planner_cooked(request: Request, pid: int):
             return go("/planner")
         e.cooked = True
         db.add(CookLog(recipe_id=e.recipe_id, title="" if e.recipe_id else e.note, cooked_on=e.day,
-                       guests=str(form.get("guests", "")).strip(), user_id=user.id))
+                       guests=str(form.get("guests", "")).strip() or e.guests, user_id=user.id))
         db.commit()
         flash(request, f"Logged “{e.label}” in your cooking calendar.")
         return go(f"/planner?week={week_start(e.day).isoformat()}")
@@ -1934,6 +2150,8 @@ def export_json(request: Request):
             "cook_log": [{"date": l.cooked_on.isoformat(), "recipe_id": l.recipe_id, "title": l.label,
                           "guests": l.guests, "notes": l.notes, "rating": l.rating}
                          for l in db.scalars(select(CookLog).order_by(CookLog.cooked_on))],
+            "guests": [{"name": g.name, "profile": g.traits, "notes": g.notes}
+                       for g in db.scalars(select(Guest).order_by(Guest.name))],
         }
         return Response(json.dumps(out, ensure_ascii=False, indent=2), media_type="application/json",
                         headers={"Content-Disposition": "attachment; filename=cookbook-export.json"})

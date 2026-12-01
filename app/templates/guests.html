@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% from "_guest.html" import pill %}
+{% block title %}Guest book{% endblock %}
+{% block content %}
+<div class="gbi">
+  <p class="crumb"><a href="/calendar">Calendar</a> › Guest book</p>
+  <div class="sechead"><h1>Guest book</h1>
+    <form method="post" action="/guests/new" class="inline addguest">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input name="name" placeholder="Add someone…" aria-label="Name" required maxlength="120">
+      <button class="btn small">Add</button>
+    </form>
+  </div>
+  <p class="muted">{{ rows|length }} {{ 'person' if rows|length == 1 else 'people' }}{% if total %} · {{ total }} meal{{ 's' if total != 1 }} logged since {{ since.strftime('%B %Y') }}{% endif %}.
+    Everyone you write in “for whom” shows up here.</p>
+  {% if rows %}
+  {% set ns = namespace(letter='') %}
+  <div class="gbl">
+  {% for row in rows %}
+    {% if row.name[:1]|upper != ns.letter %}{% set ns.letter = row.name[:1]|upper %}<div class="letter">{{ ns.letter }}</div>{% endif %}
+    <a class="gp" href="/guests/{{ row.name|urlencode }}">
+      <span class="top"><b>{{ row.name }}</b><span class="ldots"></span><span class="n">{{ row.n }} meal{{ 's' if row.n != 1 }}</span></span>
+      <span class="last">{% if row.last %}since {{ row.first.strftime("%b %Y") }} · last {{ cooked_ago(row.last.cooked_on, today)[7:] }}: <i>{{ row.last.label }}</i>{% else %}nothing served yet{% endif %}</span>
+      {% if row.guest and row.guest.traits %}<span class="traits">{% for t in row.guest.traits if t.kind in ('allergy', 'intolerance') or t.strong %}{{ pill(t) }}{% endfor %}</span>{% endif %}
+    </a>
+  {% endfor %}
+  </div>
+  {% else %}
+  <p class="empty">Nobody yet. When you log a meal or plan one, write who it is for, and they appear here.</p>
+  {% endif %}
+</div>
+{% endblock %}

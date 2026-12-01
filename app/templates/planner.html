@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_guest.html" import warn as warn_note %}
 {% block title %}Meal planner{% endblock %}
 {% block content %}
 <div class="sechead">
@@ -31,6 +32,15 @@
         <div class="entry {{ 'done' if e.cooked }}">
           {% if e.recipe %}<a href="/recipes/{{ e.recipe.id }}{{ '?servings=%d' % e.servings if e.servings }}">{{ e.label }}</a>{% else %}<span>{{ e.label }}</span>{% endif %}
           {% if e.servings %}<small class="muted">×{{ e.servings }}</small>{% endif %}
+          <details class="forwho">
+            <summary>{% if e.guests %}for {{ e.guests }}{% else %}for whom?{% endif %}</summary>
+            <form method="post" action="/planner/{{ e.id }}/guests" class="stack">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input name="guests" value="{{ e.guests }}" list="people" placeholder="e.g. Anna, Tom" aria-label="For whom">
+              <button class="btn small">Save</button>
+            </form>
+          </details>
+          {% for n in warn.get(e.id, []) %}{{ warn_note(n) }}{% endfor %}
           {% if e.recipe and e.recipe.kind == 'meal' and e.recipe.parts %}
           <ul class="mealparts">{% for p in e.recipe.parts %}<li><b class="{{ 'main' if p.role == 'Main' }}">{{ p.role }}</b><a href="/recipes/{{ p.recipe_id }}">{{ p.recipe.title }}</a></li>{% endfor %}</ul>
           {% endif %}
@@ -45,19 +55,9 @@
       </div>
       {% endif %}
     {% endfor %}
-    <details class="addmeal">
-      <summary>+ add</summary>
-      <form method="post" action="/planner/add" class="stack">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <input type="hidden" name="day" value="{{ d.isoformat() }}">
-        <select name="meal">{% for m in meals %}<option {{ 'selected' if m=='dinner' }}>{{ m }}</option>{% endfor %}</select>
-        <select name="recipe_id"><option value="">– pick a recipe –</option>{% for r in recipes %}<option value="{{ r.id }}">{{ r.title }}</option>{% endfor %}</select>
-        <input name="note" placeholder="…or a note, e.g. Eating out">
-        <input type="number" name="servings" min="1" placeholder="Servings (optional)">
-        <button class="btn small primary">Add</button>
-      </form>
-    </details>
+    <a class="addmeal" href="/planner/pick?day={{ d.isoformat() }}" data-drawer>+ add</a>
   </section>
   {% endfor %}
 </div>
+<datalist id="people">{% for p in people %}<option value="{{ p }}">{% endfor %}</datalist>
 {% endblock %}

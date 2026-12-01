@@ -42,14 +42,16 @@ from desktop and phone browsers on the home network.
 | Twists (AI) | "✦ Add a twist" asks Claude for 4 smart ideas that give the dish a new character (e.g. smoky, lighter, texture, another cuisine), optionally steered with free text ("spicier", "use the leftover feta"). They show as faded cards in a **Twists** section below the recipe with a one-line summary and how much changes; "Preview side by side" opens the same comparison page with **Save as a variation** (its own recipe, linked back, "A variation of …" on its page), **Apply to my recipe** (old version kept) or Discard. Saved twists stay as normal cards. |
 | History | Every edit, applied review or twist, change from Claude and rollback keeps the previous content (title, description, servings, times, ingredients, steps, notes, bread formula) together with **what** changed, **when** and **who or what** made the change (the person's name, Kitchen review, Twist, Claude connector, Rolled back; the first version says Imported from <site> or Created). "↺ History · N" on the recipe page opens the History page: versions newest first on the left (date, what, source badge, a short summary of the change), the chosen version on the right as a recipe with **tracked changes** (struck out / marked): *What this change did*, *Changes since, up to today* or *Just this version*. From any earlier version: **Roll back to this version** (the recipe keeps its place, cookbooks, plans and log; today's version becomes a new version, so a rollback can be undone) or **New recipe from this version** (named, linked as a variation, gets a copy of the photo). Both go through one dialog with the two choices. |
 | Cookbooks | User-defined collections (name, description, colour). A recipe can be in several cookbooks. Add/remove recipes from either side. |
-| Cooking calendar | Log what was cooked, on which date, **for whom** (free text, comma separated), notes and rating. Month grid view, list of the month, filter by person. Each recipe page shows how often and when it was cooked, with history. Entries can be for a recipe or free text ("Leftover stir fry"). |
-| Meal planner | Week view (Mon–Sun) with meals breakfast / lunch / dinner / snack. Add a recipe (with optional servings) or a note ("Eating out") to any day. Mark a planned meal as cooked (creates a calendar entry). Navigate weeks. |
+| Cooking calendar | Log what was cooked, on which date, **for whom** (free text, comma separated), notes and rating. Month grid view, list of the month, filter by person; **Year view** (12 small months, any year) with the person's days highlighted and a strip of years with visits per month. Each recipe page shows how often and when it was cooked, with history. Entries can be for a recipe or free text ("Leftover stir fry"). |
+| Guest book | Everyone you cook for (every name in "for whom"), A–Z with meals and last dish. Per person: **everything they were ever served** (all years, by visit, who else came, notes, ratings, "served 2×"), a Meals / Year toggle, and an **At the table** card: allergies, intolerances, likes and dislikes (a like or dislike can be strong: "loves" / "really dislikes"), plus notes, what is coming up for them, favourites and well-rated dishes they never had. |
+| Food warnings | Planned meals have a **for whom**. Allergies and intolerances always warn, strong likes and dislikes too: on the planner entry, in a heads-up after adding, as notes in the margin of the recipe's ingredients (with swaps, e.g. "Try olive oil"), and in "Who's coming?". Common allergens know their ingredients ("Lactose" = milk, cream, butter, cheese…, not coconut milk). |
+| Meal planner | Week view (Mon–Sun) with meals breakfast / lunch / dinner / snack. "+ add" opens **Who's coming?** (a side panel on wide screens, a page on phones): pick the people, see what the table needs, then recipes sorted into *They'll love it*, *Fine for everyone*, *Needs a swap*, *Not for this table*; picking a clash asks first and offers better fits. Or add a note ("Eating out"). Mark a planned meal as cooked (creates a calendar entry with the same people). Navigate weeks. |
 | Shopping list | Add ingredients from a recipe (choose which, scaled to servings), or all ingredients of a planned week in one click, or type items. Identical items are merged and quantities summed, with g/kg and ml/l/dl/cl unified. Tick items off (no page reload), remove checked, clear all, plain-text export. Each person has their own. |
 | Accounts | First visitor creates the admin account. Admin adds/removes people. Everyone can change their own password. **Every person has their own cookbook** (recipes, cookbooks, calendar, meal plan, shopping list, pantry staples, kitchen display link) and starts with an empty one; nobody sees anyone else's (6.10). Optional **Sign in with Google**: each person links their Google account in Settings, the admin lists allowed Google addresses in `GOOGLE_ALLOWED_EMAILS`, and under **Who can join** chooses whether anyone else with a Google account can join: never, after the admin approves (default), or straight away; new people get AI features only if the admin allows it (6.9). |
 | Tablet mode (iPad) | Per-device display mode with large touch targets, bigger text, ingredients pinned next to the steps, planner cards that fit portrait iPads. **Cook mode** shows one step at a time in large type with the ingredients alongside; swipe, arrow keys or big Back/Next buttons; the screen stays on (Wake Lock). |
 | E-paper mode | Per-device mode for e-ink readers and displays (Kindle, Kobo, PocketBook, Boox, reMarkable): pure black on white, no colours, shadows, photos in lists, animations or hover effects; thick borders; large serif/sans type. Cook mode shows the **whole recipe on one screen** (ingredients, levain build, method, notes) as one text flow in columns: the bigger the display, the more columns and the larger the type (Kindle portrait: 1 column, 10" panel: 2–3, 13" landscape: 3–4). "One step at a time" switches to the paged mode (plain links, works without JavaScript). On screens ≥ 1100 px wide the recipe page's method also flows into columns. |
 | Kitchen display | Read-only `/kitchen` page for a wall tablet or e-paper screen: today's and the next days' meals, the shopping list, recently cooked dishes and, where the screen has room, today's recipe in full ("Cooking today"). On e-paper it shows as many days as fit (3 / 5 / 7 by screen size); auto-refresh every 15 min. Opened with a secret display link (no login) that an admin creates or revokes in Settings. |
-| Claude connector (MCP) | A remote MCP server at `/mcp` (streamable HTTP) so the household can use the cookbook from Claude (claude.ai web, desktop and phone apps, Claude Code) as a custom connector. Sign-in is OAuth 2.1 against the cookbook's own accounts: Claude registers itself, the person signs in and presses **Allow** (with an "Allow changes" switch for read-only access). Fallback: personal access tokens from Settings (`Authorization: Bearer cbk_…` or `?token=cbk_…`). 22 tools: overview, search, full recipes (scaled), history, cooking log, meal plan, shopping list; create / update recipes and meals, precise line edits, restore versions, cookbooks, log cooked, plan / move / remove meals, shopping list add / from recipe / from plan / tick / remove. Recipe changes go through the same path as the edit form, so the earlier version is kept in History (source *Claude connector*, by the signed-in person). Recipes can't be deleted through it. Settings › Claude connector shows the URL, connected apps and tokens (disconnect any). |
+| Claude connector (MCP) | A remote MCP server at `/mcp` (streamable HTTP) so the household can use the cookbook from Claude (claude.ai web, desktop and phone apps, Claude Code) as a custom connector. Sign-in is OAuth 2.1 against the cookbook's own accounts: Claude registers itself, the person signs in and presses **Allow** (with an "Allow changes" switch for read-only access). Fallback: personal access tokens from Settings (`Authorization: Bearer cbk_…` or `?token=cbk_…`). 24 tools: overview, search, full recipes (scaled), history, cooking log, meal plan, shopping list, guest book (read / update profiles); create / update recipes and meals, precise line edits, restore versions, cookbooks, log cooked, plan / move / remove meals, shopping list add / from recipe / from plan / tick / remove. Recipe changes go through the same path as the edit form, so the earlier version is kept in History (source *Claude connector*, by the signed-in person). Recipes can't be deleted through it. Settings › Claude connector shows the URL, connected apps and tokens (disconnect any). |
 | Sharing a recipe | "Share" on a recipe or meal makes a link (`/s/<token>`). Anyone with an account who opens it (after signing in) sees the recipe read-only with "<name> shared this recipe with you" and **Save to my cookbook**, which puts an independent copy in their own cookbook (a meal brings copies of its dishes; the photo is copied). The copy shows "From <name>'s cookbook". The owner can stop sharing; the link then 404s and saved copies stay. |
 | Settings | Anthropic API key and model (admin only; env vars override), people, password, JSON export. |
 | Backup | `/export.json` download of all recipes, cookbooks and calendar entries; dataset snapshots on TrueNAS. |
@@ -119,6 +121,7 @@ cookbook/
     ├── kitchen.py             # kitchen review + twists: line edits, side-by-side diff, versions (6.6b)
     ├── history.py             # recipe history: versions, change summaries, tracked changes, roll back (6.6c)
     ├── pantry.py              # "What can I cook?" ingredient matching + quick find results (6.6d)
+    ├── guests.py              # guest book, food profiles, matching + warnings, year view (6.6e)
     ├── actions.py             # changes shared by web and MCP: shopping merge, recipe_change() versioning
     ├── oauth.py               # OAuth 2.1 server for the Claude connector + bearer token check (6.8)
     ├── google.py              # Sign in with Google (OpenID Connect client) (6.9)
@@ -138,7 +141,10 @@ cookbook/
         _review.html (review verdict), _review_note.html (one note), _twists.html (Twists section),
         compare.html (side-by-side preview for review and twists), oauth_consent.html (connector Allow page),
         history.html (recipe history with tracked changes and the roll back / new recipe dialog),
-        pantry.html ("What can I cook?" search by ingredient)
+        pantry.html ("What can I cook?" search by ingredient),
+        guests.html (guest book A–Z), guest.html (one person: Meals / Year, At the table card),
+        planner_pick.html ("Who's coming?" picker, also served bare with ?partial=1 for the drawer),
+        _guest.html (macros: warning note, profile pill, 12-month year view), _bare.html (layout without chrome)
 ```
 
 ---
@@ -251,13 +257,18 @@ Relationship `recipes` ordered by title.
 SET NULL · `created_at`. Property `label` = recipe title or title or "Untitled".
 
 **meal_plan**: `id` · `day` date indexed · `meal` str(20) one of `breakfast|lunch|dinner|snack` (default dinner) ·
-`recipe_id` FK recipes ON DELETE CASCADE, nullable · `note` str(300) · `servings` int null · `cooked` bool.
-Property `label` = recipe title or note.
+`recipe_id` FK recipes ON DELETE CASCADE, nullable · `note` str(300) · `servings` int null · `guests` str(500)
+default "" (v1.13, "for whom", same format as cook_logs.guests) · `cooked` bool. Property `label` = recipe title or note.
+
+**guests** (v1.13, owned): `id` · `name` str(120) (matched case-insensitively against the names in `guests` fields) ·
+`profile` text, JSON list of `{kind: allergy|intolerance|like|dislike, label, strong: bool, words: "extra, match,
+words", except: "phrases, that don't count"}` · `notes` text · `owner_id` · `created_at`. A row exists only once
+something was written about the person; the guest book itself is built from the names in the logs and plans.
 
 **shopping_items**: `id` · `name` str(300) · `quantity` float null · `unit` str(40) (canonical unit, see 6) ·
 `note` str(300) (e.g. recipe names the item came from) · `checked` bool · `position` int · `created_at`.
 
-**Owner (v1.11).** `recipes`, `cookbooks`, `cook_logs`, `meal_plan` and `shopping_items` also have `owner_id` FK users
+**Owner (v1.11).** `recipes`, `cookbooks`, `cook_logs`, `meal_plan`, `shopping_items` (and `guests`, v1.13) also have `owner_id` FK users
 ON DELETE CASCADE, indexed (nullable only for the migration). `recipes` also has `share_token` str(40) nullable, unique
 index `ix_recipes_share_token` · `shared_by` str(120) default "" (name of the person a copy came from) ·
 `shared_from_id` int nullable, indexed, no FK (the original's id, in someone else's cookbook). See 6.10.
@@ -311,14 +322,48 @@ the leading quantity (and both ends of a range) and keeps the rest of the line a
 ### 6.4 Planner → calendar
 
 "✓ cooked" on a planned entry sets `cooked=True` and creates a CookLog for that day (recipe or note as
-title). Recipe page "Plan this" adds a MealPlan entry and redirects to that week.
+title, `guests` copied from the plan entry). Recipe page "Plan this" (with an optional "For whom") adds a MealPlan
+entry and redirects to that week, flashing a heads-up if it clashes with someone's profile.
 
 ### 6.5 Calendar
 
 Month grid (weeks start Monday) using `calendar.Calendar(0).monthdatescalendar`. Days outside the month are
 dimmed; today is outlined. A "Cooked for" tag bar lists every distinct name ever entered in `guests`
-(split on commas); clicking filters the month by `guests ILIKE %name%`. The log form has a datalist of these
-names. On phones (< 640 px) entries collapse into small coloured bars.
+(split on commas) plus guest-book names; clicking filters by that exact name (case-insensitive, so "Anna" doesn't
+match "Annabel") and shows a link to the person's guest page. The log form has a datalist of these names. On phones
+(< 640 px) entries collapse into small coloured bars. A Month | Year switch: `?view=year&year=YYYY[&guest=]` shows a
+strip of all years with the log (visits or meals per month as bars), 12 mini months (days cooked are dotted, the
+person's days filled; each day links to its month and has the dishes as tooltip) and that year's list.
+
+### 6.6e Guest book and food warnings (`app/guests.py`)
+
+* Names: `split_names()` (comma separated, trimmed, de-duplicated case-insensitively); `has_name()` exact match.
+  `known_names()` = names in cook_logs + meal_plan + guests rows.
+* `/guests/{name}`: all logs with that name (all years), grouped by year → visit (day) → dishes; "served N×" when a
+  dish was served to them more than once; "with …" lists the other people; notes and stars. Favourites = rated ≥ 4 or
+  served more than once; "Never served" = best-rated recipes they haven't had that don't clash with their profile.
+  "Coming up" = uncooked plan entries with their name from today, with their warnings. `?view=year` = year view.
+* Traits match ingredient lines (headers skipped) by word start, case-insensitive, after removing the trait's
+  "doesn't count" phrases (a phrase ending in "free" also removes the next word: "gluten-free flour"). Known
+  groups (`GROUPS`, by name or alias): Lactose/dairy/milk, Gluten/wheat, Eggs, Peanuts, Tree nuts/nuts, Sesame,
+  Fish, Shellfish, Soy, Celery, Mustard, Sulphites, Fructose, Histamine, each with its words and exceptions
+  (eggplant, nutmeg, coconut milk, peanut butter, rice flour, tamari…). Any other label matches itself, singular
+  ("Mushrooms" → "mushroom"), plus its own extra words. A like or dislike whose label is the recipe's title
+  matches the whole recipe; a like also matches words in the title.
+* `check(recipe, guests)` → notes (guest, kind, label, strong, line, index), most serious first;
+  `warnings()` keeps one per person and trait that **warns**: allergy, intolerance, strong dislike, strong like.
+  `verdict()`: allergy → `no`, intolerance or strong dislike → `swap`, any like → `love`, else `ok`.
+* Planner: entries show "for …" (editable inline, POST `/planner/{id}/guests`) and their warnings. "+ add" →
+  GET `/planner/pick?day&meal&who&add&drop&q&recipe_id&partial`: chips for the people (drop / add / type a name),
+  "This table: no lactose (Tom) · …", recipes grouped by verdict; love/ok rows add at once (POST `/planner/add` with
+  `guests`), swap/no rows open the "Before you add this" check with up to 3 better fits and "Plan it anyway".
+  On ≥ 760 px app.js loads it with `partial=1` into a right-hand drawer (links and GET forms inside stay in the drawer).
+  Any add with a clash flashes "Heads-up for “Dish”: Tom intolerant to lactose; …".
+* Recipe page: `?for=Anna,Tom`, else the next uncooked plan entry of this recipe with people → a bar ("Planned
+  Sat 05 Dec, dinner · for Anna & Tom" / "Cooking for …") with the warnings, and under each affected ingredient a
+  margin note with a swap from `SWAPS` (butter → olive oil, flour → gluten-free blend, egg → flax egg, a dislike →
+  "Leave it out or swap it"). With AI on, "Make a version for this table" asks for a twist steered by the
+  warnings. `?for=` (empty) hides it; the servings scaler keeps `for`. Panel "Check for guests" sets `for`.
 
 ### 6.6 Recipe deletion
 
@@ -520,12 +565,14 @@ page answering the POST (not via flash/session), with the `?token=` URL and the 
 | `search_recipes` | `query` (every word ILIKE in title/tags/ingredients/description/notes), `ingredient`, `tag`, `cookbook`, `kind`, `favorite`, `max_total_minutes`, `sort` (title/newest/rating/most_cooked/least_recently_cooked), `limit` ≤ 200, `offset`; summaries with times cooked and last cooked |
 | `get_recipe` / `get_recipes` (≤ 25) | everything: lines as written (1-based, as `edit_recipe_lines` expects), `scaled_ingredients` with `servings`, bread numbers, meal parts with scaled lines and game plan, serve-with, variations, recent cooking, URL |
 | `get_recipe_history` | versions newest first with content |
-| `get_cooking_log`, `get_meal_plan` (default today + 6 days), `get_shopping_list` | reads |
+| `get_cooking_log`, `get_meal_plan` (default today + 6 days; entries with `guests` and `warnings`), `get_shopping_list` | reads |
+| `get_guests` | everyone in the guest book with profile; with `name`: also every meal ever served to them |
+| `update_guest` | `add` {kind, label, strong, also_matches, does_not_count}, `remove_index`, `notes` |
 | `create_recipe` | kind `standard` or `meal` (with `parts`), optional `variation_of`; all fields of `update_recipe` |
 | `update_recipe` | only passed fields change; lists replace; `cookbooks` by existing name; bread ingredients and meal ingredients refused; `change_note` goes into the version reason "Before a change by Claude: …" |
 | `edit_recipe_lines` | `edits` like the kitchen review format (`list`, `action` replace/insert_after/remove, `index`, `text`); all or nothing |
 | `restore_recipe_version` | like Restore in the app |
-| `create_cookbook`, `log_cooked`, `plan_meal`, `update_planned_meal` (cooked → calendar entry), `remove_planned_meal` | |
+| `create_cookbook`, `log_cooked`, `plan_meal` (`guests` → answer has `warnings`), `update_planned_meal` (cooked → calendar entry with the plan's guests; `guests` changes who it is for), `remove_planned_meal` | |
 | `add_to_shopping_list`, `add_recipe_to_shopping_list`, `add_meal_plan_to_shopping_list` (uncooked entries), `update_shopping_items`, `remove_shopping_items` | same merging as the web pages |
 
 Recipe changes use `actions.recipe_change(db, recipe, reason, source, author)` (also used by the edit form with
@@ -724,8 +771,9 @@ session. Errors render `error.html` with code and friendly text.
 | POST `/import/url`, `/import/photo` | return the pre-filled recipe form (not saved yet) |
 | GET `/cookbooks`, POST `/cookbooks/new` | list + create |
 | GET `/cookbooks/{id}`; POST `…/edit`, `…/add`, `…/remove/{rid}`, `…/delete` | cookbook page and actions |
-| GET `/calendar?month=YYYY-MM&guest=Name`; POST `/calendar/new`, `/calendar/{id}/delete` | cooking calendar |
-| GET `/planner?week=YYYY-MM-DD`; POST `/planner/add`, `/{id}/delete`, `/{id}/move`, `/{id}/cooked`, `/planner/shopping` | meal planner |
+| GET `/calendar?month=YYYY-MM&guest=Name`, `/calendar?view=year&year=YYYY&guest=Name`; POST `/calendar/new`, `/calendar/{id}/delete` | cooking calendar |
+| GET `/guests`, `/guests/{name}[?view=year&year=]`; POST `/guests/new`, `/guests/{name}/traits`, `/guests/{name}/traits/{i}/delete`, `/guests/{name}/notes` | guest book (6.6e) |
+| GET `/planner?week=YYYY-MM-DD`, `/planner/pick`; POST `/planner/add` (+`guests`), `/{id}/delete`, `/{id}/move`, `/{id}/cooked`, `/{id}/guests`, `/planner/shopping` | meal planner |
 | GET `/shopping`, `/shopping.txt`; POST `/shopping/add`, `/{id}/toggle` (JSON if `x-requested-with: fetch`), `/{id}/delete`, `/shopping/clear` (`what=all` clears everything, else checked only) | shopping list |
 | GET `/settings`; POST `/settings/ai` (admin), `/settings/password`, `/settings/users/new` (admin), `/settings/users/{id}/delete` (admin, not self) | settings |
 | GET `/export.json` | download JSON backup |
@@ -818,8 +866,8 @@ then the "book design layer", then e-paper/tablet overrides that must win over i
   `base.html` puts `class="mode-{{ mode }}"` on `<body>`. All mode styling is CSS scoped under
   `.mode-tablet` / `.mode-epaper`; templates differ only where noted.
 - Build line: the same footer shows, right-aligned (below on phones), which build is running as a quiet colophon in
-  small italic serif, muted: "Cookbook 1.12 · Build 43 · 3f9c2ab · 1 Dec 2026" (`APP_VERSION` in `config.py`, CI run
-  number, short commit, build date; hover shows the full UTC time and commit). Without build args: "Cookbook 1.12 ·
+  small italic serif, muted: "Cookbook 1.13 · Build 43 · 3f9c2ab · 1 Dec 2026" (`APP_VERSION` in `config.py`, CI run
+  number, short commit, build date; hover shows the full UTC time and commit). Without build args: "Cookbook 1.13 ·
   local build". E-paper: upright, full black. Not shown in cook mode or when signed out.
 - Switching: a small footer on every signed-in page ("Display: Standard · Tablet · E-paper") and a card picker
   in Settings → "Display mode for this device".
@@ -1058,6 +1106,16 @@ OCI labels (links the package to the repo), using `GITHUB_TOKEN` with `packages:
     once, the 4th waits. Open with AI ticked → new people have `ai_allowed`. Closed → refused, nothing stored, no
     "New here?" note. With the cap at 2 waiting requests the next is turned away. A wrong password reopens the
     password form. Max's cookbook is empty. An older database gains `users.status` and `users.ai_allowed`.
+29. Guest book (v1.13, `guest-book/test_guest_book.py` in the project files): Anna's page lists a meal from two
+    years ago; "Annabel" is not Anna. Anna: really dislikes mushrooms, loves pumpkin, allergic to hazelnuts; Tom:
+    lactose intolerant; Lena: allergic to eggs. Mushroom risotto planned for "Anna, Tom, anna" is stored as "Anna,
+    Tom", the planner shows "really dislikes mushrooms" and "intolerant to lactose" (50 g parmesan), the heads-up is
+    flashed. "Who's coming?" for Anna & Tom puts Pumpkin soup (coconut milk) under "They'll love it" and the risotto
+    under "Needs a swap"; picking it asks first. For Lena the chocolate cake is "Not for this table". The risotto's
+    page shows the planned bar and 3 margin notes. Eggplant, nutmeg, gluten-free flour and oat milk never warn.
+    Marking cooked logs "Anna, Tom". Year view: 12 months, Anna's days filled. Another user sees none of it. The
+    connector's `plan_meal` with guests returns the warnings; `get_guests(name)` returns every meal served.
+    Starting a v1.12 database adds `meal_plan.guests` and the `guests` table (SQLite and Postgres 16).
 
 ---
 

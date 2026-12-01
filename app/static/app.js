@@ -509,3 +509,59 @@ document.querySelectorAll("[data-js-hide]").forEach((b) => (b.hidden = true));
     } else if (e.key === "Escape" && root && !root.hidden) close();
   });
 })();
+
+// Planner "+ add": on wider screens open "Who's coming?" as a side drawer instead of a new page.
+(function () {
+  const opener = document.querySelectorAll("[data-drawer]");
+  if (!opener.length) return;
+  let scrim, box;
+  const wide = () => window.matchMedia("(min-width: 760px)").matches;
+  function close() {
+    if (scrim) { scrim.remove(); box.remove(); scrim = box = null; }
+    document.removeEventListener("keydown", onKey);
+  }
+  function onKey(e) { if (e.key === "Escape") close(); }
+  async function load(url) {
+    const u = new URL(url, location.href);
+    u.searchParams.set("partial", "1");
+    const res = await fetch(u, { headers: { "x-requested-with": "fetch" } });
+    if (!res.ok) { location.href = url; return; }
+    if (!box) {
+      scrim = document.createElement("div"); scrim.className = "drawer-scrim";
+      box = document.createElement("div"); box.className = "drawer"; box.setAttribute("role", "dialog");
+      box.setAttribute("aria-label", "Add to the planner");
+      document.body.append(scrim, box);
+      scrim.addEventListener("click", close);
+      document.addEventListener("keydown", onKey);
+      box.addEventListener("click", (e) => {
+        const a = e.target.closest("a");
+        if (!a) return;
+        if (a.hasAttribute("data-drawer-close")) { e.preventDefault(); close(); return; }
+        if (a.getAttribute("href")?.startsWith("/planner/pick")) { e.preventDefault(); load(a.href); }
+      });
+      box.addEventListener("submit", (e) => {
+        const f = e.target;
+        if ((f.method || "get").toLowerCase() === "get" && f.getAttribute("action") === "/planner/pick") {
+          e.preventDefault();
+          load("/planner/pick?" + new URLSearchParams(new FormData(f)).toString());
+        }
+      });
+      box.addEventListener("change", (e) => {
+        const f = e.target.closest("form.pickwhen");
+        if (f) load("/planner/pick?" + new URLSearchParams(new FormData(f)).toString());
+      });
+    }
+    box.innerHTML = await res.text();
+    box.querySelectorAll("[data-js-hide]").forEach((b) => (b.hidden = true));
+    box.scrollTop = 0;
+  }
+  opener.forEach((a) => a.addEventListener("click", (e) => {
+    if (!wide()) return;
+    e.preventDefault();
+    load(a.href);
+  }));
+})();
+document.addEventListener("change", (e) => {
+  const f = e.target.closest("form.pickwhen");
+  if (f && !f.closest(".drawer")) f.submit();
+});
