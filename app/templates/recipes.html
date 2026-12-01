@@ -2,6 +2,7 @@
 {% block title %}Recipes{% endblock %}
 {% block content %}
 <div class="sechead"><h1>{{ {'bread': 'Breads', 'meal': 'Meals'}.get(kind, 'Recipes') }}</h1>
+  <nav class="seg" aria-label="Search by"><a class="on" href="/recipes">By name</a><a href="/pantry">By ingredient</a></nav>
   <span class="actions" style="margin:0"><a class="btn" href="/recipes/new">Write a recipe</a><a class="btn" href="/recipes/new?kind=bread">New bread</a><a class="btn" href="/recipes/new?kind=meal">New meal</a></span></div>
 <form class="filters" method="get" action="/recipes">
   <input type="search" name="q" value="{{ q }}" placeholder="Search title, ingredient, tag…">

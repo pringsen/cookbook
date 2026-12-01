@@ -11,11 +11,12 @@ This README is two things at once:
    > (tech stack, data model, routes, business rules, AI integration, Docker/TrueNAS deployment). Keep the
    > file layout. When done, run the acceptance tests in section 13 against the Docker Compose stack.
 
-Version described: **1.8** (November 2026): book-like design, tablet mode, e-paper mode, cook mode, kitchen display,
+Version described: **1.9** (December 2026): book-like design, tablet mode, e-paper mode, cook mode, kitchen display,
 bread recipes with a baker's percentage calculator, sourdough levain calculator, e-paper whole-recipe view sized to the display,
 **meals made of several dishes** (main, sides…) with a game plan and "Serve with" ideas (your recipes and AI alternatives),
 AI kitchen review and twists, a **Claude connector** (remote MCP server with OAuth) to read and change the cookbook from Claude,
-and a **recipe history** with tracked changes, who made each change, and roll back or new recipe from any version.
+a **recipe history** with tracked changes, who made each change, and roll back or new recipe from any version,
+**"What can I cook?"** (search by the ingredients you have, sorted by what's missing) and **quick find** (press `/` on any page).
 
 ---
 
@@ -29,7 +30,7 @@ from desktop and phone browsers on the home network.
 
 | Feature | What the user can do |
 |---|---|
-| Recipes | Write, edit, delete recipes with photo, description, servings, prep/cook time, ingredients (with sections), steps, notes, tags, source link, 1–5 star rating, favourite flag. Search, filter by tag/favourite, sort A–Z / newest / best rated. Scale ingredient quantities to any number of servings. Print view. |
+| Recipes | Write, edit, delete recipes with photo, description, servings, prep/cook time, ingredients (with sections), steps, notes, tags, source link, 1–5 star rating, favourite flag. Search, filter by tag/favourite, sort A–Z / newest / best rated. **Quick find**: press `/` (or Ctrl/⌘+K, or the search box in the top bar) on any page for results as you type, grouped by where the words were found, with Enter to open, Shift+Enter for cook mode, and quick actions (plan it, add to the shopping list, what can I cook with it). **What can I cook?** (`/pantry`, "By ingredient"): list what you have as chips; recipes that use them are sorted into *ready to cook*, *missing one thing* and *missing two or three*, with one button to put what's missing on the shopping list. Pantry staples (salt, oil…) are always assumed and editable in Settings. Scale ingredient quantities to any number of servings. Print view. |
 | Photo import (AI) | Upload one or more photos (cookbook page, handwritten card, screenshot). Claude (Anthropic API) transcribes them into a recipe draft, which the user reviews in the normal edit form before saving. Optionally keeps the first photo as recipe picture. |
 | URL import | Paste a recipe URL. The page's schema.org/Recipe data is parsed (recipe-scrapers, then own JSON-LD parser). If the page has no structured data and AI is configured, Claude reads the page text. Recipe image is downloaded. Result opens as a draft in the edit form. |
 | Manual entry | "Write a recipe" form. |
@@ -116,6 +117,7 @@ cookbook/
     ├── meals.py               # meals: parts, game plan, serve-with ideas (section 6.6a)
     ├── kitchen.py             # kitchen review + twists: line edits, side-by-side diff, versions (6.6b)
     ├── history.py             # recipe history: versions, change summaries, tracked changes, roll back (6.6c)
+    ├── pantry.py              # "What can I cook?" ingredient matching + quick find results (6.6d)
     ├── actions.py             # changes shared by web and MCP: shopping merge, recipe_change() versioning
     ├── oauth.py               # OAuth 2.1 server for the Claude connector + bearer token check (6.8)
     ├── mcp_server.py          # remote MCP server at /mcp: JSON-RPC, tool definitions (6.8)
@@ -133,7 +135,8 @@ cookbook/
         meal.html (meal page), _serve_with.html (Serve with row), _part_row.html (meal editor row),
         _review.html (review verdict), _review_note.html (one note), _twists.html (Twists section),
         compare.html (side-by-side preview for review and twists), oauth_consent.html (connector Allow page),
-        history.html (recipe history with tracked changes and the roll back / new recipe dialog)
+        history.html (recipe history with tracked changes and the roll back / new recipe dialog),
+        pantry.html ("What can I cook?" search by ingredient)
 ```
 
 ---
@@ -379,6 +382,32 @@ cascade; cookbook links cascade.
   "3 Mar 2025".
 - Meals have no history page (their dishes do).
 
+### 6.6d Search by ingredient and quick find (`app/pantry.py`)
+
+- Words: lower case, letters only, plural-folded with `ingredients.normalize_name` per word. A term matches an
+  ingredient line when every word of the term is one of the words of the line's parsed name; a term word of 4+
+  letters also matches the start of a word ("tomat" → "tomatoes"). Header lines are skipped.
+- Terms come from comma/semicolon/newline separated text, de-duplicated, at most 30 (60 chars each).
+- Staples: setting `pantry_staples` (comma list; empty = default: salt, black pepper, oil, olive oil, vegetable oil,
+  butter, sugar, flour, water, garlic, cumin, paprika, turmeric, curry powder, chili flakes, cinnamon, oregano, thyme,
+  bay leaves, baking powder, vinegar). Lines matching a staple never count as missing.
+- For each recipe except meals: lines matching a "have" term → *have* (the terms, in order); else staple → ignored;
+  else if the line says optional / to serve / to garnish → *optional*; else → *missing* (the full line).
+  Recipes with no *have* are left out; more than 3 missing → only counted ("N more recipes … need four or more").
+  Tiers: 0 missing, 1, 2–3; inside a tier: most *have* first, then fewer missing, best rating, title.
+- `/pantry` remembers the list per device in cookie `cookbook_pantry` (30 days); `?have=` replaces it
+  (`?have=` empty clears), `?add=` / `?remove=` change it and redirect to the clean `?have=` URL. Suggestions are
+  the cookbook's ingredient names (descriptors like "fresh", "chopped", units like "thumb" dropped, staples left
+  out, spelling variants merged, most used first): 8 shown, filtered as you type with JS.
+- "+ N to shopping" recomputes the recipe's missing lines and adds each with `add_to_shopping(line, 1, title)`.
+- Quick find (`/search.json?q=`): every query word (ILIKE-style substring) must appear in title, tags, ingredients,
+  description or notes. Each hit goes in the first group that fits: *In the title* (all words in the title; shows
+  3 tags), *In the ingredients* (first line containing the first word), *In the tags*, *In the description or
+  notes* (snippet). At most 8 rows overall; `total` counts all. Rows: photo, title, why, total time, "cooked N
+  days/weeks/months ago" (latest calendar entry). Actions: "Plan <first hit>" (→ `/recipes/{id}#plan`, which opens
+  the Plan panel), "Add <q> to the shopping list" (POST `/shopping/add` via fetch), "What can I cook with <q>?"
+  (→ `/pantry?add=q`). Empty query: up to 5 recently cooked recipes.
+
 ### 6.7 Bread: baker's percentages and levain (`app/bread.py`)
 
 Spec stored as JSON in `recipes.bread`:
@@ -580,7 +609,9 @@ session. Errors render `error.html` with code and friendly text.
 | GET/POST `/setup` | create first user (admin); only while no users exist; password ≥ 8 chars |
 | GET/POST `/login`, POST `/logout` | sign in/out; `next` must be a local path |
 | GET `/` | home: counts (recipes, cookbooks, unchecked shopping items), next 7 days of plan, 8 newest recipes, 6 latest calendar entries |
-| GET `/recipes` | list; query `q` (ILIKE on title/tags/ingredients/description), `tag`, `fav`, `kind=bread|meal`, `sort` = title/new/rating; tag bar with "Meals" and "Breads"; meal cards show "Meal · n dishes" |
+| GET `/pantry?have=a, b&add=x&remove=y` | "What can I cook?" (6.6d); POST `/pantry/shopping` (`rid`, `have`) puts that recipe's missing lines on the shopping list; POST `/settings/pantry` (`staples`, or `reset`) |
+| GET `/search.json?q=` | quick find results as JSON (6.6d) |
+| GET `/recipes` | list ("By name / By ingredient" switch next to the title); query `q` (ILIKE on title/tags/ingredients/description), `tag`, `fav`, `kind=bread|meal`, `sort` = title/new/rating; tag bar with "Meals" and "Breads"; meal cards show "Meal · n dishes" |
 | GET/POST `/recipes/new` | manual form (`?cookbook=ID` preselects, `?kind=bread` opens the bread editor, `?kind=meal` the meal editor; `?meal=ID&role=Side` writes a dish for a meal, the form then has "After saving: add as <role> / replace <dish> / only keep as alternative" and "Also suggest it with <main>") |
 | GET `/recipes/{id}` | detail; `?servings=N` scaling; for bread `?servings=<pieces>&piece_weight=G` or `?total=G` resizes the dough; meals render `meal.html` (`?serve=HH:MM` sets the game plan's serving time) |
 | POST `/recipes/{id}/pairings/add` (`side_id`, `role`), `/recipes/{id}/pairings/suggest` (AI) | Serve with: add one of your recipes / ask the AI for ideas |
@@ -665,7 +696,19 @@ paper `--bg #f7f3ec`, leaf `--surface #fcfaf6`, `--surface2 #efe8dc`, ink `--tex
 - Flash messages: text with a 2 px coloured left rule, no box.
 - Print stylesheet hides navigation and panels.
 - `app.js`: print button, busy spinner, photo previews, list filter, auto-growing textarea, fetch-based
-  shopping toggle (falls back to normal submit), cook-mode swipe/keys/wake lock. No dialogs/alerts.
+  shopping toggle (falls back to normal submit), cook-mode swipe/keys/wake lock, quick find palette, pantry
+  suggestions as you type, opening a `<details>` panel named in the URL hash. No dialogs/alerts.
+- Quick find: search box in the top bar ("⌕ Search recipes  /", icon only under 900 px; without JS it links to
+  `/recipes`). Opens a centred 680 px panel over a dimmed page: big serif input, small-caps group labels, rows
+  with a 44 px photo, serif title with the words marked (accent-soft underline), sans "why" line and time / last
+  cooked on the right; the selected row has an accent left rule. Footer: key hints and "See all N results →"
+  (`/recipes?q=`). E-paper: 3 px black frame, no photos, marks are bold underlines.
+- What can I cook?: kicker "Recipes · search by ingredient", title, "By name / By ingredient" switch; "I have"
+  chips (ink filled, × removes), an underlined serif input, "Add" suggestion chips, the staples line (first 6 +
+  "and N more"). Results in ruled tiers (small-caps heading, italic "— you have everything"): 96×72 photo, serif
+  title, meta, "✓ have" in green and "need …" in bold accent; actions on the right (Cook now / + N to shopping,
+  Open), below the text on phones (64 px photos). The last tier is slightly faded. E-paper: no photos, black text,
+  missing items underlined.
 
 The CSS is one file: base styles, then component styles, then mode layers (`.mode-tablet`, `.mode-epaper`),
 then the "book design layer", then e-paper/tablet overrides that must win over it.
@@ -882,6 +925,15 @@ OCI labels (links the package to the repo), using `GITHUB_TOKEN` with `packages:
     rolling back to version 3 undoes it. "New recipe from this version" with a name creates that recipe ("A variation
     of …", own copy of the photo); the original is unchanged. Starting a 1.7 database adds `recipe_versions.source`
     and `author_id`; old rows show with a guessed source.
+
+26. What can I cook?: on `/pantry` add tomatoes, eggs, feta, onion, spinach (Enter after each); typing "lem" offers
+    "lemon". Shakshuka (needs red peppers) is under "Missing one thing"; Greek salad needs "1 cucumber, Kalamata
+    olives"; garlic and salt never show as missing. "+ 2 to shopping" on Greek salad adds both lines with the note
+    "Greek salad". Removing a chip reloads without it; opening `/pantry` again keeps the list (cookie).
+    Quick find: on a recipe page press `/`, type "tomat": "In the title" lists Roasted tomato soup and Tomato tarte
+    tatin, "In the ingredients" the recipes with tomatoes (line shown, word marked); ↓↓ Enter opens the third,
+    Ctrl+K "feta" Shift+Enter opens cook mode; "Add lentils to the shopping list" adds it without leaving the page;
+    `/recipes/3#plan` opens the Plan panel.
 
 ---
 
