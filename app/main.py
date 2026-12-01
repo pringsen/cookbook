@@ -6,7 +6,7 @@ import secrets
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
@@ -18,7 +18,7 @@ from sqlalchemy import func, or_, select
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import ai, bread, config, history, importer, kitchen, meals, oauth
+from . import ai, bread, config, history, importer, kitchen, meals, oauth, pantry
 from .actions import add_recipe_to_shopping, add_to_shopping, drop_stale_suggestions, recipe_change
 from . import ingredients as ing
 from .auth import hash_password, verify_password
@@ -87,6 +87,7 @@ templates.env.globals["header_text"] = ing.header_text
 templates.env.globals["amount"] = ing.display_amount
 templates.env.filters["grams"] = bread.g
 templates.env.globals["ROLES"] = ROLES
+templates.env.globals["cooked_ago"] = pantry.ago
 templates.env.globals["meal_minutes"] = meals.meal_minutes
 templates.env.globals["IMPACT"] = kitchen.IMPACT_LABEL
 templates.env.globals["twist_change_label"] = kitchen.twist_change_label
@@ -367,6 +368,74 @@ def recipe_list(request: Request, q: str = "", tag: str = "", fav: int = 0, sort
         all_tags = sorted({t for r in db.scalars(select(Recipe)).all() for t in r.tag_list}, key=str.lower)
         return render(request, "recipes.html", {"recipes": recipes, "q": q, "tag": tag, "fav": fav,
                                                 "sort": sort, "all_tags": all_tags, "kind": kind}, user=user)
+
+
+# ---------------------------------------------------------------- search by ingredient + quick find
+
+PANTRY_COOKIE = "cookbook_pantry"
+
+
+@app.get("/pantry", response_class=HTMLResponse)
+def pantry_page(request: Request, have: str | None = None, add: str = "", remove: str = ""):
+    """"What can I cook?": the person lists what they have, recipes come back sorted by what's missing."""
+    with db_session() as db:
+        user = current_user(request, db)
+        terms = pantry.terms_from(unquote(request.cookies.get(PANTRY_COOKIE, "")) if have is None else have)
+        if add or remove:  # chip added or removed: clean URL, remember on this device
+            terms = [t for t in terms + [t for t in pantry.terms_from(add) if t not in terms]
+                     if t != remove.strip().lower()]
+            resp = go("/pantry?have=" + quote(", ".join(terms)))
+        else:
+            tiers, more = pantry.cook_from(db, terms)
+            vocab = [n for n, _ in pantry.vocabulary(db)]
+            have_words = [" ".join(pantry.words(t)) for t in terms]
+            common = [n for n in vocab if " ".join(pantry.words(n)) not in have_words][:8]
+            resp = render(request, "pantry.html", {
+                "have": terms, "have_str": ", ".join(terms), "tiers": tiers, "more": more, "vocab": vocab,
+                "common": common, "staples": pantry.staples(db), "cooked": pantry.last_cooked(db)}, user=user)
+        resp.set_cookie(PANTRY_COOKIE, quote(", ".join(terms)), max_age=60 * 60 * 24 * 30, samesite="lax",
+                        httponly=True, secure=config.SECURE_COOKIES)
+        return resp
+
+
+@app.post("/pantry/shopping")
+async def pantry_shopping(request: Request):
+    """Put what a recipe still needs (given what the person has) on the shopping list."""
+    form = await read_form(request)
+    terms = pantry.terms_from(str(form.get("have", "")))
+    with db_session() as db:
+        current_user(request, db)
+        r = recipe_or_404(db, to_int(form.get("rid")) or 0)
+        m = pantry.match_recipe(r, [pantry.words(t) for t in terms], terms,
+                                [pantry.words(s) for s in pantry.staples(db)])
+        for line in m.missing:
+            add_to_shopping(db, line, 1.0, r.title)
+        db.commit()
+        n = len(m.missing)
+        flash(request, f"Added {n} item{'s' if n != 1 else ''} for {r.title} to the shopping list.")
+    return go("/pantry?have=" + quote(", ".join(terms)))
+
+
+@app.post("/settings/pantry")
+async def settings_pantry(request: Request):
+    form = await read_form(request)
+    with db_session() as db:
+        current_user(request, db)
+        if form.get("reset"):
+            set_setting(db, pantry.STAPLES_KEY, "")
+        else:
+            set_setting(db, pantry.STAPLES_KEY, ", ".join(pantry.terms_from(str(form.get("staples", "")))))
+        db.commit()
+    flash(request, "Pantry staples saved.")
+    return go(str(form.get("next") or "/settings#pantry"))
+
+
+@app.get("/search.json")
+def search_json(request: Request, q: str = ""):
+    """Results for the quick find palette (press / on any page)."""
+    with db_session() as db:
+        current_user(request, db)
+        return JSONResponse(pantry.quick_find(db, q[:100], date.today()))
 
 
 def recipe_or_404(db, rid: int) -> Recipe:
@@ -1559,7 +1628,7 @@ def settings_context(request: Request, db, user: User) -> dict:
         "users": users, "kiosk_token": get_setting(db, "kiosk_token") if user.is_admin else "",
         "base_url": str(request.base_url).rstrip("/"),
         "mcp_enabled": config.MCP_ENABLED, "mcp_url": oauth.resource_url(request),
-        "connections": connections(db, user)}
+        "connections": connections(db, user), "staples": ", ".join(pantry.staples(db))}
 
 
 def connections(db, user: User) -> list[dict]:

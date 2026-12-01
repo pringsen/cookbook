@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}What can I cook?{% endblock %}
+{% block content %}
+<div class="sechead pantryhead">
+  <div><small class="kicker">Recipes · search by ingredient</small><h1>What can I cook?</h1></div>
+  <nav class="seg" aria-label="Search by"><a href="/recipes">By name</a><a class="on" href="/pantry">By ingredient</a></nav>
+</div>
+
+<section class="pantry">
+  <div class="plabel">I have</div>
+  <form method="get" action="/pantry" class="have" id="pantryForm">
+    {% for t in have %}<a class="pchip on" href="/pantry?remove={{ t|urlencode }}" title="Remove {{ t }}">{{ t }} <span aria-hidden="true">×</span></a>{% endfor %}
+    <input type="hidden" name="have" value="{{ have_str }}">
+    <input class="paddin" name="add" autocomplete="off" autocapitalize="none"
+           placeholder="{{ 'add more…' if have else 'type an ingredient…' }}" aria-label="Add an ingredient you have"
+           {{ 'autofocus' if not have }}>
+    <button class="btn small">Add</button>
+    {% if have %}<a class="small muted clearall" href="/pantry?have=">Clear</a>{% endif %}
+  </form>
+  {% if common %}
+  <div class="have suggest" id="pantrySuggest" data-vocab="{{ vocab|tojson|forceescape }}" data-have="{{ have|tojson|forceescape }}">
+    <span class="plabel">Add</span>
+    {% for v in common %}<a class="pchip" href="/pantry?add={{ v|urlencode }}">{{ v }}</a>{% endfor %}
+  </div>
+  {% endif %}
+  <p class="staples" title="{{ staples|join(', ') }}">Always assumed: {{ staples[:6]|join(', ') }}{% if staples|length > 6 %} and {{ staples|length - 6 }} more{% endif %} · <a href="/settings#pantry">edit staples</a></p>
+</section>
+
+{% if not have %}
+<div class="empty"><p>Add what's in your fridge or cupboard, and the cookbook shows what you can make, and what you'd still need for the rest.</p></div>
+{% else %}
+{% set labels = [('Ready to cook', 'you have everything'), ('Missing one thing', ''), ('Missing two or three', '')] %}
+{% set ns = namespace(any=false) %}
+{% for tier in tiers %}{% if tier %}{% set ns.any = true %}
+<section class="tier tier{{ loop.index0 }}">
+  <h2>{{ labels[loop.index0][0] }}{% if labels[loop.index0][1] %} <em>— {{ labels[loop.index0][1] }}</em>{% endif %}</h2>
+  {% for m in tier %}{% set r = m.recipe %}
+  <article class="res">
+    <a class="resimg" href="/recipes/{{ r.id }}">{% if r.image %}<img src="/media/{{ r.image }}" alt="" loading="lazy">{% else %}<span>{{ r.title[:1] }}</span>{% endif %}</a>
+    <div class="resbody">
+      <a class="t" href="/recipes/{{ r.id }}">{{ r.title }}</a>
+      <div class="m">{% if r.total_minutes %}{{ r.total_minutes|minutes }} · {% endif %}{% if r.servings %}{{ r.servings }} {{ 'servings' if r.kind != 'bread' else 'pieces' }}{% endif %}{% if r.rating %} · {{ '★' * r.rating }}{% endif %}{% if cooked.get(r.id) %} · {{ cooked_ago(cooked.get(r.id), today) }}{% endif %}</div>
+      <div class="need"><span class="ok">✓ {{ m.have|join(', ') }}</span>{% if m.missing %} · <span class="miss">need {{ m.missing|join(', ') }}</span>{% endif %}{% if m.optional %} · <span class="opt">{{ m.optional|join(', ') }} optional</span>{% endif %}</div>
+    </div>
+    <div class="acts">
+      {% if not m.missing %}<a class="btn primary small" href="/recipes/{{ r.id }}/cook">Cook now</a>
+      {% else %}<form method="post" action="/pantry/shopping"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="rid" value="{{ r.id }}"><input type="hidden" name="have" value="{{ have_str }}"><button class="btn small">+ {{ m.missing|length }} to shopping</button></form>
+      <a class="btn small" href="/recipes/{{ r.id }}">Open</a>{% endif %}
+    </div>
+  </article>
+  {% endfor %}
+</section>
+{% endif %}{% endfor %}
+{% if not ns.any %}<p class="empty">Nothing in the cookbook can be made from that with three or fewer things to buy.{% if more %} {{ more }} recipe{{ 's' if more != 1 }} use{{ 's' if more == 1 }} it but need more.{% endif %}</p>
+{% elif more %}<p class="muted small more">{{ more }} more recipe{{ 's' if more != 1 }} use{{ 's' if more == 1 }} {{ 'these' if have|length > 1 else 'it' }} but need four or more things.</p>{% endif %}
+{% endif %}
+{% endblock %}

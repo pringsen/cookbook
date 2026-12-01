@@ -9,8 +9,8 @@
   {% block head %}{% endblock %}
   <title>{% block title %}Cookbook{% endblock %} · Cookbook</title>
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/static/style.css?v=8">
-  <script defer src="/static/app.js?v=5"></script>
+  <link rel="stylesheet" href="/static/style.css?v=9">
+  <script defer src="/static/app.js?v=6"></script>
 </head>
 <body class="mode-{{ mode }}">
 {% if user and not hide_nav %}
@@ -18,13 +18,14 @@
   <a class="brand" href="/"><img src="/static/icon.svg" alt="" width="26" height="26"> Cookbook</a>
   {% set p = request.url.path %}
   <nav class="mainnav">
-    <a href="/recipes" class="{{ 'on' if p.startswith('/recipes') or p.startswith('/import') }}">Recipes</a>
+    <a href="/recipes" class="{{ 'on' if p.startswith('/recipes') or p.startswith('/import') or p.startswith('/pantry') }}">Recipes</a>
     <a href="/cookbooks" class="{{ 'on' if p.startswith('/cookbooks') }}">Cookbooks</a>
     <a href="/planner" class="{{ 'on' if p.startswith('/planner') }}">Planner</a>
     <a href="/calendar" class="{{ 'on' if p.startswith('/calendar') }}">Calendar</a>
     <a href="/shopping" class="{{ 'on' if p.startswith('/shopping') }}">Shopping</a>
   </nav>
   <div class="topright">
+    <a href="/recipes" class="searchtop" data-quickfind title="Quick find (press /)"><span aria-hidden="true">⌕</span><span class="lbl">Search recipes</span><span class="sp"></span><span class="kbd">/</span></a>
     <a href="/import" class="btn small primary">+ Add recipe</a>
     <a href="/settings" class="iconlink {{ 'on' if p.startswith('/settings') }}" title="Settings ({{ user.name }})">⚙</a>
   </div>

@@ -314,3 +314,183 @@ document.querySelectorAll("[data-js-hide]").forEach((b) => (b.hidden = true));
     });
   }
 })();
+
+// Open the panel a link points at (e.g. /recipes/3#plan from quick find).
+(function () {
+  const open = () => {
+    const el = location.hash && document.getElementById(location.hash.slice(1));
+    if (el && el.tagName === "DETAILS") { el.open = true; el.scrollIntoView({ block: "center" }); }
+  };
+  open();
+  window.addEventListener("hashchange", open);
+})();
+
+// "What can I cook?": suggestions follow what you type in the "I have" box.
+(function () {
+  const box = document.getElementById("pantrySuggest");
+  const input = document.querySelector("#pantryForm .paddin");
+  if (!box || !input) return;
+  let vocab = [], have = [];
+  try { vocab = JSON.parse(box.dataset.vocab || "[]"); have = JSON.parse(box.dataset.have || "[]"); } catch (e) { return; }
+  const initial = box.innerHTML;
+  const link = (v) => {
+    const a = document.createElement("a");
+    a.className = "pchip";
+    a.href = "/pantry?add=" + encodeURIComponent(v);
+    a.textContent = v;
+    return a;
+  };
+  input.addEventListener("input", () => {
+    const q = input.value.trim().toLowerCase();
+    if (!q) { box.innerHTML = initial; return; }
+    const starts = vocab.filter((v) => v.startsWith(q) && !have.includes(v));
+    const inside = vocab.filter((v) => !v.startsWith(q) && v.includes(q) && !have.includes(v));
+    const picks = starts.concat(inside).slice(0, 6);
+    box.innerHTML = '<span class="plabel">Add</span>';
+    picks.forEach((v) => box.appendChild(link(v)));
+    if (!picks.length) box.insertAdjacentHTML("beforeend", '<span class="small muted">press Enter to add it anyway</span>');
+  });
+})();
+
+// Quick find: press / (or Ctrl/⌘+K) on any page, type, ↑↓ to move, Enter to open, Shift+Enter for cook mode.
+(function () {
+  const trigger = document.querySelector("[data-quickfind]");
+  if (!trigger) return;
+  const csrf = () => document.getElementById("csrf")?.value || "";
+  let root, input, list, foot, rows = [], sel = 0, timer, seq = 0, lastQ = null;
+
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const hl = (text, q) => {
+    let out = esc(text);
+    q.toLowerCase().split(/\s+/).filter((w) => w.length > 1).forEach((w) => {
+      const re = new RegExp("(" + esc(w).replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + ")(?![^<]*>)", "ig");
+      out = out.replace(re, "<mark>$1</mark>");
+    });
+    return out;
+  };
+
+  function build() {
+    root = document.createElement("div");
+    root.className = "qf";
+    root.hidden = true;
+    root.innerHTML =
+      '<div class="qf-scrim"></div><div class="qf-box" role="dialog" aria-label="Quick find">' +
+      '<div class="qf-in"><span aria-hidden="true">⌕</span><input type="search" placeholder="Find a recipe, ingredient or tag…" autocomplete="off" aria-label="Search recipes"><span class="kbd">esc</span></div>' +
+      '<div class="qf-list" role="listbox"></div><div class="qf-foot"></div></div>';
+    document.body.appendChild(root);
+    input = root.querySelector("input");
+    list = root.querySelector(".qf-list");
+    foot = root.querySelector(".qf-foot");
+    root.querySelector(".qf-scrim").addEventListener("click", close);
+    input.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(load, 120); });
+    input.addEventListener("keydown", key);
+  }
+
+  function open() {
+    if (!root) build();
+    root.hidden = false;
+    input.focus();
+    input.select();
+    if (lastQ === null) load();
+  }
+  function close() { if (root) root.hidden = true; }
+
+  async function load() {
+    const q = input.value.trim();
+    const my = ++seq;
+    let data;
+    try {
+      const res = await fetch("/search.json?q=" + encodeURIComponent(q), { headers: { "x-requested-with": "fetch" } });
+      if (!res.ok) throw new Error(res.status);
+      data = await res.json();
+    } catch (e) { list.innerHTML = '<div class="qf-empty">Search isn\'t reachable right now.</div>'; return; }
+    if (my !== seq) return;
+    lastQ = q;
+    render(data);
+  }
+
+  function render(data) {
+    const q = data.q;
+    let html = "";
+    data.groups.forEach((g) => {
+      html += '<div class="qf-grp">' + esc(g.label) + "</div>";
+      g.items.forEach((it) => {
+        html += '<a class="qf-row" href="' + esc(it.url) + '" data-cook="' + esc(it.cook_url) + '">' +
+          (it.image ? '<img src="' + esc(it.image) + '" alt="">' : '<span class="ph">' + esc(it.title.slice(0, 1)) + "</span>") +
+          '<span class="tx"><div class="t">' + hl(it.title, q) + '</div><div class="why">' + hl(it.why || "", q) + "</div></span>" +
+          '<span class="qf-meta">' + it.meta.map(esc).join("<br>") + "</span></a>";
+      });
+    });
+    if (q && !data.total) html += '<div class="qf-empty">No recipe mentions “' + esc(q) + "”.</div>";
+    if (!q && !data.groups.length) html += '<div class="qf-empty">Type a recipe, an ingredient or a tag.</div>';
+    if (data.actions.length) {
+      html += '<div class="qf-grp">Do something</div>';
+      data.actions.forEach((a) => {
+        const text = a.html.map((p, i) => (i % 2 ? "<b>" + esc(p) + "</b>" : esc(p))).join("");
+        html += '<a class="qf-row act" href="' + esc(a.url || "#") + '"' + (a.post ? ' data-post="' + esc(a.post) + '" data-text="' + esc(a.text) + '"' : "") +
+          '><span class="ic">' + esc(a.icon) + '</span><span class="tx">' + text + "</span></a>";
+      });
+    }
+    list.innerHTML = html;
+    rows = [...list.querySelectorAll(".qf-row")];
+    rows.forEach((r, i) => {
+      r.addEventListener("mousemove", () => select(i));
+      if (r.dataset.post) r.addEventListener("click", (e) => { e.preventDefault(); post(r); });
+    });
+    select(0);
+    foot.innerHTML = '<span class="keys"><span class="kbd">↑</span> <span class="kbd">↓</span> move</span>' +
+      '<span class="keys"><span class="kbd">⏎</span> open</span><span class="keys"><span class="kbd">⇧ ⏎</span> cook mode</span><span class="sp"></span>' +
+      (q ? '<a href="/recipes?q=' + encodeURIComponent(q) + '">See all ' + data.total + " result" + (data.total === 1 ? "" : "s") + " →</a>" : '<a href="/pantry">What can I cook? →</a>');
+  }
+
+  function select(i) {
+    if (!rows.length) return;
+    sel = (i + rows.length) % rows.length;
+    rows.forEach((r, j) => r.classList.toggle("on", j === sel));
+    rows[sel].scrollIntoView({ block: "nearest" });
+  }
+
+  async function post(row) {
+    const body = new FormData();
+    body.append("text", row.dataset.text);
+    body.append("csrf", csrf());
+    try {
+      const res = await fetch(row.dataset.post, { method: "POST", body, headers: { "x-csrf-token": csrf() } });
+      if (!res.ok) throw new Error(res.status);
+      row.querySelector(".tx").innerHTML = "Added <b>" + esc(row.dataset.text) + "</b> to the shopping list ✓";
+    } catch (e) {
+      row.querySelector(".tx").textContent = "Couldn't add it. Reload the page and try again.";
+    }
+  }
+
+  function key(e) {
+    if (e.key === "Escape") { e.preventDefault(); close(); }
+    else if (e.key === "ArrowDown") { e.preventDefault(); select(sel + 1); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); select(sel - 1); }
+    else if (e.key === "Enter") {
+      e.preventDefault();
+      const shift = e.shiftKey;
+      if (lastQ !== input.value.trim()) {  // typed faster than the results came back
+        clearTimeout(timer);
+        load().then(() => { if (lastQ === input.value.trim()) go(shift); });
+      } else go(shift);
+    }
+  }
+
+  function go(shift) {
+    const r = rows[sel];
+    if (!r) { if (input.value.trim()) location.href = "/recipes?q=" + encodeURIComponent(input.value.trim()); return; }
+    if (r.dataset.post) return post(r);
+    location.href = shift && r.dataset.cook ? r.dataset.cook : r.getAttribute("href");
+  }
+
+  trigger.addEventListener("click", (e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); open(); });
+  document.addEventListener("keydown", (e) => {
+    const t = e.target;
+    const typing = t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
+    if ((e.key === "/" && !typing && !e.metaKey && !e.ctrlKey && !e.altKey) || ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k")) {
+      e.preventDefault();
+      open();
+    } else if (e.key === "Escape" && root && !root.hidden) close();
+  });
+})();
