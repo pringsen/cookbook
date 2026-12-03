@@ -1,0 +1,122 @@
+{% extends "base.html" %}
+{% block mainclass %}page wide{% endblock %}
+{% block title %}Plan the next {{ days|length }} days{% endblock %}
+{% block content %}
+<form method="post" action="/planner/ai" class="aiplan" data-busy="Planning your days… this can take a minute.">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<div class="sechead">
+  <div>
+    <span class="aibadge">Plan the next {{ days|length }} days</span>
+    <h1>How much time do you have?</h1>
+  </div>
+  <a class="btn small" href="/planner">Back to the planner</a>
+</div>
+
+<div class="aiplan-opts">
+  <label>From <input type="date" name="start" value="{{ st.start }}" min="{{ min_start }}"></label>
+  <label>Meal <select name="meal">{% for m in meals %}<option value="{{ m }}" {{ 'selected' if m == st.meal }}>{{ m }}</option>{% endfor %}</select></label>
+  <label>People at home <input type="number" name="home" value="{{ st.home }}" min="1" max="20"></label>
+  <label>Public holidays <select name="country">{% for k, v in countries.items() %}<option value="{{ k }}" {{ 'selected' if k == country }}>{{ v }}</option>{% endfor %}</select></label>
+  <button class="linkbtn" name="do" value="save" data-nobusy>Update</button>
+</div>
+
+<div class="aibudget">
+  {% for d in days %}
+  <section class="bday {{ d.kind }} {{ 'skipped' if d.budget == 'skip' }}">
+    <input type="hidden" name="seen_{{ d.i }}" value="1">
+    <h3>{{ d.name }} <small>{{ d.day.strftime('%d %b') }}</small></h3>
+    {% if d.holiday %}<div class="hol">{{ d.holiday }} · holiday</div>{% else %}<div class="mini">{{ 'Weekend' if d.kind == 'weekend' else 'Workday' }}</div>{% endif %}
+    {% if d.planned %}
+      <div class="mini">Already planned:</div>
+      {% for e in d.planned %}<div class="dish">{{ e.label }}</div>{% endfor %}
+      <div class="mini">Kept as it is. The plan uses it for leftovers and shared shopping.</div>
+    {% else %}
+    <div class="seg" role="radiogroup" aria-label="Time on {{ d.name }}">
+      {% for k, b in budgets.items() %}
+      <label><input type="radio" name="budget_{{ d.i }}" value="{{ k }}" {{ 'checked' if k == d.budget }}><span>{{ b[0] }}</span></label>
+      {% endfor %}
+    </div>
+    <div class="who" aria-label="Who's eating">
+      <span class="pchip me">You{% if st.home > 1 %} +{{ st.home - 1 }}{% endif %}</span>
+      {% for p in people %}
+      <label class="pchip pick"><input type="checkbox" name="guests_{{ d.i }}" value="{{ p }}" {{ 'checked' if p in d.guests }}><span>{{ p }}</span></label>
+      {% endfor %}
+      {% for p in d.guests if p not in people %}
+      <label class="pchip pick"><input type="checkbox" name="guests_{{ d.i }}" value="{{ p }}" checked><span>{{ p }}</span></label>
+      {% endfor %}
+      <input class="more" name="more_{{ d.i }}" placeholder="+ name" list="people" aria-label="Someone else on {{ d.name }}">
+    </div>
+    {% if d.recipe and d.budget != 'skip' %}
+      <div class="dish"><a href="/recipes/{{ d.recipe.id }}{{ '?servings=%d' % d.servings if d.servings }}">{{ d.recipe.title }}</a>{% if d.leftovers_from %} <i>(leftovers from {{ d.leftovers_from.strftime('%a') }})</i>{% endif %}</div>
+      <div class="mini">{% if d.minutes %}{{ d.minutes }} min{% else %}time not given{% endif %}{% if d.servings and not d.leftovers_from %} · cook {{ d.servings }} portions{% endif %}</div>
+      {% if d.notes %}<ul class="gnotes">{% for n in d.notes %}<li class="{{ n.kind }}">{{ n.text }}</li>{% endfor %}</ul>{% endif %}
+      {% if d.why %}<div class="why">{{ d.why }}</div>{% endif %}
+      <div class="ctl">
+        <label><input type="checkbox" name="lock_{{ d.i }}" value="1" {{ 'checked' if d.locked }}> 🔒 lock</label>
+        <button class="linkbtn" name="do" value="swap:{{ d.i }}" data-busy="Finding something else for {{ d.name }}…">↻ other</button>
+        {% if d.reuses %}<b>↩ reuses</b>{% endif %}
+      </div>
+    {% elif d.budget == 'skip' %}
+      <div class="mini">No cooking this day.</div>
+    {% elif d.why %}
+      <div class="why">{{ d.why }}</div>
+    {% endif %}
+    {% endif %}
+  </section>
+  {% endfor %}
+</div>
+
+{% if table %}
+<section class="attable">
+  <h2>At the table</h2>
+  <div class="mini">From the guest book. Allergies and intolerances are never planned; dislikes are avoided or kept on the side; likes count in a dish's favour.</div>
+  <div class="tcards">
+    {% for g in table %}
+    <div class="tcard"><h3><a href="/guests/{{ g.name|urlencode }}">{{ g.name }}</a> <small>{{ g.days|join(', ') }}</small></h3>
+      {% if g.empty %}<div class="mini">No food notes yet. <a href="/guests/{{ g.name|urlencode }}">Add some</a></div>{% endif %}
+      {% if g.avoid %}<div class="r"><b>Must avoid</b><span class="need">{{ g.avoid|join(', ') }}</span></div>{% endif %}
+      {% if g.dislikes %}<div class="r"><b>Dislikes</b>{{ g.dislikes|join(', ') }}</div>{% endif %}
+      {% if g.likes %}<div class="r"><b>Likes</b>♥ {{ g.likes|join(', ') }}</div>{% endif %}
+    </div>
+    {% endfor %}
+  </div>
+  <div class="weight">How much should their likes count?
+    <div class="seg">{% for k, w in weights.items() %}<label><input type="radio" name="weight" value="{{ k }}" {{ 'checked' if k == st.weight }}><span>{{ w[0] }}</span></label>{% endfor %}</div>
+  </div>
+</section>
+{% else %}<input type="hidden" name="weight" value="{{ st.weight }}">{% endif %}
+
+{% if flow %}
+<section class="aiflow">
+  <h2>Where the shopping goes</h2>
+  <div class="mini">Each bar is one thing you buy and the days it is used. Green is food you cook once and eat twice.</div>
+  <div class="fgrid" style="--n: {{ days|length }}">
+    <div></div>{% for d in days %}<div class="hd">{{ d.day.strftime('%a') }}</div>{% endfor %}
+    {% for f in flow %}
+    <div class="lab" style="grid-row: {{ loop.index + 1 }}">{{ f.what }}<small>{{ f.buy }}</small></div>
+    <div class="bar {{ 'own' if f.cooked }}" style="grid-row: {{ loop.index + 1 }}; grid-column: {{ f.start + 2 }} / {{ f.end + 3 }}">
+      {% for c in f.cells %}<em>{% if c is not none %}<span>{{ c or '·' }}</span>{% endif %}</em>{% endfor %}
+    </div>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+
+<div class="wish">
+  <textarea name="wishes" rows="2" placeholder="Anything else? e.g. “no fish this week”, “use up the leeks”, “something light on Monday”">{{ st.wishes }}</textarea>
+</div>
+<div class="aifoot">
+  <span class="mini">{% if st.checks %}{{ st.checks|join(' · ') }}{% elif not st.planned %}Workdays are quick, weekends and public holidays have time. No dish more than 2 days in a row.{% endif %}</span>
+  {% if st.planned %}
+    <button class="btn" name="do" value="reset" data-nobusy>Start over</button>
+    <button class="btn" name="do" value="plan">↻ Re-plan unlocked days</button>
+    {% if can_apply %}<button class="btn primary" name="do" value="apply" data-nobusy>Put in planner</button>{% endif %}
+  {% else %}
+    <button class="btn primary" name="do" value="plan">✦ Plan {{ days|length }} days</button>
+  {% endif %}
+</div>
+<div class="busyslot"></div>
+{% if ai_blocked %}<p class="flash error">The admin hasn't turned on AI features for you.</p>{% endif %}
+</form>
+<datalist id="people">{% for p in people %}<option value="{{ p }}">{% endfor %}</datalist>
+{% endblock %}

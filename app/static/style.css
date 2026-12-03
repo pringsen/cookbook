@@ -1453,3 +1453,96 @@ a.addmeal { margin-top: auto; color: var(--accent); font-size: .9rem; font-weigh
 .mode-epaper .cal.filtered .calday.none .calitem, .mode-epaper .cal.filtered .calday.none .calitem * { color: #777 !important; }
 .mode-epaper .mm .g > a.s { background: #fff; color: #000; border: 2px solid #000; box-sizing: border-box; }
 .mode-epaper .ylegend .dot.s { background: #fff; border: 2px solid #000; box-sizing: border-box; }
+
+/* ---------------------------------------------------------------- AI meal plan ("Plan the next 5 days") */
+.aibadge { display: inline-flex; align-items: center; gap: .3rem; font: 600 .66rem/1 var(--sans); letter-spacing: .12em; text-transform: uppercase; color: var(--accent); }
+.aibadge::before { content: "✦"; font-size: .8rem; letter-spacing: 0; }
+.aiplan h1 { margin: .3rem 0 0; }
+.aiplan .mini { font: 400 .76rem/1.35 var(--sans); color: var(--muted); }
+.aiplan .why { font: italic 400 .86rem/1.35 var(--serif); color: var(--muted); }
+.aiplan-opts { display: flex; flex-wrap: wrap; gap: .6rem 1.2rem; align-items: center; margin: .4rem 0 1rem; font: 500 .78rem var(--sans); color: var(--muted); }
+.aiplan-opts label { display: inline-flex; flex-direction: row; align-items: center; gap: .4rem; font: inherit; }
+.aiplan-opts input, .aiplan-opts select { width: auto; padding: .3rem .5rem; font-size: .85rem; }
+.aiplan-opts input[type=number] { width: 4.2rem; }
+.aibudget { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: .6rem; }
+.bday { margin: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); padding: .7rem .75rem; display: flex; flex-direction: column; gap: .45rem; min-width: 0; }
+.bday.weekend { border-color: var(--ok); }
+.bday.holiday { border-color: var(--accent); }
+.bday.skipped { opacity: .7; }
+.bday h3 { margin: 0; font-size: 1.05rem; display: flex; justify-content: space-between; align-items: baseline; }
+.bday h3 small { font: 400 .75rem var(--sans); color: var(--muted); }
+.bday .hol { font: 600 .72rem var(--sans); color: var(--accent); }
+.aiplan .seg { display: flex; border: 1px solid var(--line); border-radius: 5px; overflow: hidden; font: 500 .68rem var(--sans); }
+.aiplan .seg label { flex: 1 1 0; display: flex; flex-direction: row; gap: 0; cursor: pointer; font: inherit; min-width: 0; }
+.aiplan .seg input, .pchip.pick input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.aiplan .seg label, .pchip.pick { position: relative; }
+.aiplan .seg span { flex: 1; text-align: center; padding: .35rem .1rem; color: var(--muted); white-space: nowrap; font-size: .66rem; }
+.aiplan .seg input:checked + span { background: var(--text); color: var(--bg); }
+.aiplan .seg input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: -2px; }
+.who { display: flex; gap: .3rem; flex-wrap: wrap; align-items: center; }
+.pchip { font: 600 .72rem/1 var(--sans); padding: .32rem .55rem; border-radius: 99px; background: none; color: var(--muted); box-shadow: inset 0 0 0 1px var(--line); }
+.pchip.me { font-weight: 500; }
+.pchip.pick { padding: 0; cursor: pointer; display: inline-flex; flex-direction: row; gap: 0; font: 600 .72rem/1 var(--sans); }
+.pchip.pick span { display: inline-block; padding: .32rem .55rem; border-radius: 99px; }
+.pchip.pick input:checked + span { background: var(--text); color: var(--bg); }
+.pchip.pick input:focus-visible + span { outline: 2px solid var(--accent); }
+.who .more { width: 5.5rem; padding: .25rem .5rem; font-size: .72rem; border-radius: 99px; }
+.bday .dish { font: 500 1rem/1.25 var(--serif); }
+.bday .dish a { color: var(--text); }
+.bday .dish i { font-weight: 400; color: var(--muted); }
+.gnotes { list-style: none; margin: 0; padding: 0; font: 400 .74rem/1.3 var(--sans); }
+.gnotes li { padding: .12rem 0 .12rem 1.1rem; position: relative; }
+.gnotes li::before { position: absolute; left: 0; font-weight: 700; }
+.gnotes li.love::before { content: "♥"; color: var(--accent); }
+.gnotes li.ok::before { content: "✓"; color: var(--ok); }
+.gnotes li.swap { color: var(--muted); font-style: italic; }
+.gnotes li.swap::before { content: "⇄"; color: var(--muted); font-style: normal; }
+.bday .ctl { display: flex; justify-content: space-between; align-items: center; gap: .3rem; margin-top: auto; font: 500 .72rem var(--sans); color: var(--muted); border-top: 1px dotted var(--line); padding-top: .35rem; }
+.bday .ctl label { display: inline-flex; flex-direction: row; gap: .25rem; align-items: center; cursor: pointer; font: inherit; }
+.bday .ctl input { width: auto; margin: 0; }
+.bday .ctl .linkbtn { font-size: .72rem; }
+.bday .ctl b { color: var(--accent); font-weight: 600; }
+.attable { margin-top: 1.4rem; border-top: 1px solid var(--text); padding-top: .8rem; }
+.attable h2, .aiflow h2 { font-size: 1.25rem; margin: 0 0 .2rem; }
+.tcards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: .8rem; margin-top: .7rem; }
+.tcard { border: 1px solid var(--line); border-radius: var(--radius); padding: .7rem .8rem; background: var(--surface); font: 400 .78rem/1.45 var(--sans); }
+.tcard h3 { margin: 0 0 .3rem; font-size: 1.05rem; display: flex; justify-content: space-between; align-items: baseline; }
+.tcard h3 a { color: var(--text); }
+.tcard h3 small { font: 400 .72rem var(--sans); color: var(--muted); }
+.tcard .r b { display: inline-block; width: 5rem; font: 600 .6rem var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.tcard .need { color: var(--err); font-weight: 600; }
+.weight { display: flex; align-items: center; gap: .7rem; margin-top: .8rem; font: 400 .8rem var(--sans); color: var(--muted); flex-wrap: wrap; }
+.weight .seg { width: 16rem; }
+.aiflow { margin-top: 1.6rem; }
+.fgrid { display: grid; grid-template-columns: 9rem repeat(var(--n, 5), minmax(0, 1fr)); align-items: center; row-gap: .35rem; margin-top: .7rem; }
+.fgrid .lab { grid-column: 1; font: 500 .82rem var(--sans); }
+.fgrid .lab small { display: block; color: var(--muted); font-weight: 400; font-size: .7rem; }
+.fgrid .hd { font: 600 .62rem var(--sans); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); text-align: center; border-bottom: 1px solid var(--text); padding-bottom: .3rem; }
+.fgrid .bar { height: 1.6rem; border-radius: 99px; background: var(--accent-soft); border: 1px solid var(--line); display: flex; align-items: center; font: 600 .68rem var(--sans); margin: 0 .3rem; }
+.fgrid .bar.own { background: var(--ok-soft); }
+.fgrid .bar span { background: var(--accent); color: var(--accent-ink); border-radius: 99px; padding: .12rem .45rem; white-space: nowrap; }
+.fgrid .bar.own span { background: var(--ok); }
+.fgrid .bar em { flex: 1 1 0; text-align: center; font-style: normal; }
+.aiplan .wish { margin-top: 1.4rem; }
+.aiplan .wish textarea { width: 100%; font: 400 .95rem var(--serif); }
+.aifoot { display: flex; gap: .6rem; margin-top: 1rem; align-items: center; flex-wrap: wrap; }
+.aifoot .mini { flex: 1; min-width: 14rem; }
+.entrynote { display: block; font-style: italic; }
+@media (max-width: 1000px) { .aibudget { grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); } }
+@media (max-width: 640px) {
+  .aibudget { grid-template-columns: 1fr; }
+  .fgrid { grid-template-columns: 5.5rem repeat(var(--n, 5), minmax(0, 1fr)); }
+  .fgrid .lab small { display: none; }
+  .fgrid .bar { margin: 0 .1rem; }
+  .fgrid .bar span { font-size: .58rem; padding: .1rem .25rem; }
+}
+.mode-tablet .aiplan .seg span, .mode-tablet .pchip.pick span { padding-top: .6rem; padding-bottom: .6rem; }
+.mode-epaper .bday, .mode-epaper .tcard { border: 2px solid #000; background: #fff; }
+.mode-epaper .aiplan .seg { border: 2px solid #000; }
+.mode-epaper .aiplan .seg input:checked + span, .mode-epaper .pchip.pick input:checked + span { background: #000; color: #fff; }
+.mode-epaper .pchip { box-shadow: inset 0 0 0 1.5px #000; color: #000; }
+.mode-epaper .fgrid .bar { background: #fff; border: 1.5px solid #000; }
+.mode-epaper .fgrid .bar span { background: #000; color: #fff; }
+.mode-epaper .fgrid .bar.own span { background: #fff; color: #000; box-shadow: inset 0 0 0 1.5px #000; }
+.mode-epaper .aibadge, .mode-epaper .aiplan .mini, .mode-epaper .aiplan .why, .mode-epaper .bday .hol, .mode-epaper .bday .ctl b { color: #000; }
+.page.wide { max-width: 1280px; }

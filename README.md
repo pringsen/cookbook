@@ -46,6 +46,7 @@ from desktop and phone browsers on the home network.
 | Guest book | Everyone you cook for (every name in "for whom"), A–Z with meals and last dish. Per person: **everything they were ever served** (all years, by visit, who else came, notes, ratings, "served 2×"), a Meals / Year toggle, and an **At the table** card: allergies, intolerances, likes and dislikes (a like or dislike can be strong: "loves" / "really dislikes"), plus notes, what is coming up for them, favourites and well-rated dishes they never had. |
 | Food warnings | Planned meals have a **for whom**. Allergies and intolerances always warn, strong likes and dislikes too: on the planner entry, in a heads-up after adding, as notes in the margin of the recipe's ingredients (with swaps, e.g. "Try olive oil"), and in "Who's coming?". Common allergens know their ingredients ("Lactose" = milk, cream, butter, cheese…, not coconut milk). |
 | Meal planner | Week view (Mon–Sun) with meals breakfast / lunch / dinner / snack. "+ add" opens **Who's coming?** (a side panel on wide screens, a page on phones): pick the people, see what the table needs, then recipes sorted into *They'll love it*, *Fine for everyone*, *Needs a swap*, *Not for this table*; picking a clash asks first and offers better fits. Or add a note ("Eating out"). Mark a planned meal as cooked (creates a calendar entry with the same people). Navigate weeks. |
+| AI meal plan | "✦ Plan next 5 days" on the planner opens a **planning sheet** for the next five days (from tomorrow). Each day says how much time it has (≤ 30 min / 1 h / Any time / Skip; workdays default to quick, weekends and **public holidays** (Austria by default, or Germany, Switzerland, none) to any time) and **who's eating** (You + chips from the guest book, or a typed name). Claude picks a dish per day from your cookbook so ingredients bought for one day are used up on another and big pots come back as **leftovers** on busy days, never the same dish more than 2 days in a row, never a guest's allergy or intolerance, dislikes avoided or kept on the side, likes counted in a dish's favour (a little / clearly / a lot). Each day shows the dish, time, portions, notes for the guests (♥ / ✓ / ⇄) and why; **lock** a day or ask for **another** dish; "At the table" lists every guest's needs; "Where the shopping goes" draws one bar per shared ingredient across the days. Free-text wishes ("no fish this week"). "Put in planner" adds the days (with servings and guests; leftover days are marked and skipped by the shopping list). |
 | Shopping list | Add ingredients from a recipe (choose which, scaled to servings), or all ingredients of a planned week in one click, or type items. Identical items are merged and quantities summed, with g/kg and ml/l/dl/cl unified. Tick items off (no page reload), remove checked, clear all, plain-text export. Each person has their own. |
 | Accounts | First visitor creates the admin account. Admin adds/removes people. Everyone can change their own password. **Every person has their own cookbook** (recipes, cookbooks, calendar, meal plan, shopping list, pantry staples, kitchen display link) and starts with an empty one; nobody sees anyone else's (6.10). Optional **Sign in with Google**: each person links their Google account in Settings, the admin lists allowed Google addresses in `GOOGLE_ALLOWED_EMAILS`, and under **Who can join** chooses whether anyone else with a Google account can join: never, after the admin approves (default), or straight away; new people get AI features only if the admin allows it (6.9). |
 | Tablet mode (iPad) | Per-device display mode with large touch targets, bigger text, ingredients pinned next to the steps, planner cards that fit portrait iPads. **Cook mode** shows one step at a time in large type with the ingredients alongside; swipe, arrow keys or big Back/Next buttons; the screen stays on (Wake Lock). |
@@ -122,6 +123,7 @@ cookbook/
     ├── history.py             # recipe history: versions, change summaries, tracked changes, roll back (6.6c)
     ├── pantry.py              # "What can I cook?" ingredient matching + quick find results (6.6d)
     ├── guests.py              # guest book, food profiles, matching + warnings, year view (6.6e)
+    ├── autoplan.py            # AI meal plan for the next 5 days, public holidays, rule checks (6.6f)
     ├── actions.py             # changes shared by web and MCP: shopping merge, recipe_change() versioning
     ├── oauth.py               # OAuth 2.1 server for the Claude connector + bearer token check (6.8)
     ├── google.py              # Sign in with Google (OpenID Connect client) (6.9)
@@ -144,6 +146,7 @@ cookbook/
         pantry.html ("What can I cook?" search by ingredient),
         guests.html (guest book A–Z), guest.html (one person: Meals / Year, At the table card),
         planner_pick.html ("Who's coming?" picker, also served bare with ?partial=1 for the drawer),
+        planner_ai.html (AI meal plan: "Plan the next 5 days" sheet),
         _guest.html (macros: warning note, profile pill, 12-month year view), _bare.html (layout without chrome)
 ```
 
@@ -258,7 +261,9 @@ SET NULL · `created_at`. Property `label` = recipe title or title or "Untitled"
 
 **meal_plan**: `id` · `day` date indexed · `meal` str(20) one of `breakfast|lunch|dinner|snack` (default dinner) ·
 `recipe_id` FK recipes ON DELETE CASCADE, nullable · `note` str(300) · `servings` int null · `guests` str(500)
-default "" (v1.13, "for whom", same format as cook_logs.guests) · `cooked` bool. Property `label` = recipe title or note.
+default "" (v1.13, "for whom", same format as cook_logs.guests) · `cooked` bool · `leftovers` bool default false (v1.15:
+eats a dish cooked on an earlier day; `note` says "Leftovers from Saturday"; skipped when adding the planner's or the
+connector's meal plan to the shopping list). Property `label` = recipe title or note.
 
 **guests** (v1.13, owned): `id` · `name` str(120) (matched case-insensitively against the names in `guests` fields) ·
 `profile` text, JSON list of `{kind: allergy|intolerance|like|dislike, label, strong: bool, words: "extra, match,
@@ -375,6 +380,34 @@ filled; each day links to its month and has the dishes, and who was missing, as 
   margin note with a swap from `SWAPS` (butter → olive oil, flour → gluten-free blend, egg → flax egg, a dislike →
   "Leave it out or swap it"). With AI on, "Make a version for this table" asks for a twist steered by the
   warnings. `?for=` (empty) hides it; the servings scaler keeps `for`. Panel "Check for guests" sets `for`.
+
+### 6.6f AI meal plan for the next 5 days (`app/autoplan.py`, v1.15)
+
+* GET `/planner/ai` shows the sheet; POST `/planner/ai` with the whole form and `do` = `save` (Update) | `plan`
+  (plan / re-plan every unlocked day) | `swap:<i>` (another dish for day i) | `apply` (Put in planner) | `reset`.
+  The sheet is per person, JSON in setting `ai_plan:<uid>` (see the module docstring); it starts over when its first
+  day has passed and after "Put in planner". `holiday_country:<uid>` (AT default, DE, CH, "") and
+  `ai_plan_home:<uid>` (people at home, default 2) are remembered.
+* Days: 5 from `start` (≥ today, default tomorrow) for one meal slot (default dinner). Budget per day `quick` (30),
+  `hour` (60), `any`, `skip`; defaults quick Mon–Fri, any on Sat/Sun and nationwide public holidays (Easter-based
+  dates computed, e.g. AT: Neujahr, Heilige Drei Könige, Ostermontag, Staatsfeiertag, Christi Himmelfahrt,
+  Pfingstmontag, Fronleichnam, Mariä Himmelfahrt, Nationalfeiertag, Allerheiligen, Mariä Empfängnis, Christtag,
+  Stefanitag). A day that already has an entry in that slot is shown as "Already planned", is passed to the AI as
+  fixed (for reuse) and is never written over. Guests per day: checkbox chips of `guests.known_names()` + `more_<i>`.
+* Before asking, the server checks every recipe against every day with `guests.check()`: allergy/intolerance hits
+  are **blocked**, dislikes and likes listed, recipes longer than the budget marked "only as leftovers" (meal
+  minutes = longest part). The prompt lists each recipe (id, title, minutes, servings, tags, up to 18 ingredient
+  lines), each day (holiday name, budget, guests, blocked / too long / dislikes / likes, guest notes), what was
+  eaten or planned in the 7 days before, the likes weighting and the wishes. Structured output: `summary`,
+  `days[{date, recipe_id, leftovers_from, why, notes[{kind love|ok|swap, text}]}]`, `shared[{what, buy, cooked,
+  uses[{date, amount}]}]`, `checks[]`.
+* The server re-checks each planned day: recipe exists and isn't the one being swapped away, not blocked, fits the
+  budget unless it is leftovers (same recipe as an earlier, non-leftover day of the plan, ≤ 3 days before), at most
+  2 days in a row. A pick that breaks a rule is replaced by a simple fallback (allowed, fits, not within 2 days,
+  most liked) and "Changed N picks that broke a rule" is added to the checks. Swapping a day also re-plans the days
+  eating its leftovers; locked days and other days are passed as fixed.
+* Portions: people at home + that day's guests; a cooking day adds the portions of the days eating its leftovers.
+  "Put in planner" writes one `meal_plan` row per planned day with servings, guests and `leftovers`.
 
 ### 6.6 Recipe deletion
 
@@ -785,6 +818,7 @@ session. Errors render `error.html` with code and friendly text.
 | GET `/calendar?month=YYYY-MM&guest=Name[&guest=Name…]`, `/calendar?view=year&year=YYYY&guest=Name[&guest=…]`; POST `/calendar/new`, `/calendar/{id}/delete` | cooking calendar |
 | GET `/guests`, `/guests/{name}[?view=year&year=]`; POST `/guests/new`, `/guests/{name}/traits`, `/guests/{name}/traits/{i}/delete`, `/guests/{name}/notes` | guest book (6.6e) |
 | GET `/planner?week=YYYY-MM-DD`, `/planner/pick`; POST `/planner/add` (+`guests`), `/{id}/delete`, `/{id}/move`, `/{id}/cooked`, `/{id}/guests`, `/planner/shopping` | meal planner |
+| GET/POST `/planner/ai` | AI meal plan sheet (6.6f) |
 | GET `/shopping`, `/shopping.txt`; POST `/shopping/add`, `/{id}/toggle` (JSON if `x-requested-with: fetch`), `/{id}/delete`, `/shopping/clear` (`what=all` clears everything, else checked only) | shopping list |
 | GET `/settings`; POST `/settings/ai` (admin), `/settings/password`, `/settings/users/new` (admin), `/settings/users/{id}/delete` (admin, not self) | settings |
 | GET `/export.json` | download JSON backup |
@@ -877,8 +911,8 @@ then the "book design layer", then e-paper/tablet overrides that must win over i
   `base.html` puts `class="mode-{{ mode }}"` on `<body>`. All mode styling is CSS scoped under
   `.mode-tablet` / `.mode-epaper`; templates differ only where noted.
 - Build line: the same footer shows, right-aligned (below on phones), which build is running as a quiet colophon in
-  small italic serif, muted: "Cookbook 1.14 · Build 43 · 3f9c2ab · 1 Dec 2026" (`APP_VERSION` in `config.py`, CI run
-  number, short commit, build date; hover shows the full UTC time and commit). Without build args: "Cookbook 1.14 ·
+  small italic serif, muted: "Cookbook 1.15 · Build 43 · 3f9c2ab · 1 Dec 2026" (`APP_VERSION` in `config.py`, CI run
+  number, short commit, build date; hover shows the full UTC time and commit). Without build args: "Cookbook 1.15 ·
   local build". E-paper: upright, full black. Not shown in cook mode or when signed out.
 - Switching: a small footer on every signed-in page ("Display: Standard · Tablet · E-paper") and a card picker
   in Settings → "Display mode for this device".
@@ -1134,6 +1168,15 @@ OCI labels (links the package to the repo), using `GITHUB_TOKEN` with `packages:
     served · 2 days", "Some of them · 2 days"; Tom's chip link removes Tom, Oma's adds Oma; the list has the 5 meals
     for them. `?guest=anna` alone: "Served to Anna · 3 days", no light days. Year view counts the same; Anna's guest
     page year view still works. Renders in e-paper and tablet mode.
+31. AI meal plan (v1.15, `ai-planner/test_ai_planner.py` in the project files, AI scripted): AT holidays (8 Dec
+    Mariä Empfängnis, Ostermontag, Fronleichnam) and DE ones; Mon quick, Sat and 8 Dec any time. Anna (hazelnut
+    allergy) on day 2 and Oma (gluten) on day 5: an AI pick of the hazelnut cake and the puff-pastry pie is replaced,
+    the prompt lists blocked recipes, likes and dislikes and the wishes; a 210-min stew on a quick day, three dals in
+    a row and leftovers of a different dish are replaced; a stew on day 3 with leftovers on day 4 cooks 4 portions.
+    Lock + "other" keeps the locked day and re-plans the leftovers day. Skip day and an already planned day are left
+    alone; "Put in planner" writes 3 entries (servings 2 / 5 / leftovers for Oma) and the shopping list adds the stew
+    once (1500 g beef). No API key: a clear message. Another person's sheet and guest book stay separate. Starting a
+    v1.14 database adds `meal_plan.leftovers` (SQLite and Postgres 16).
 
 ---
 

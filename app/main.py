@@ -18,7 +18,7 @@ from sqlalchemy import func, or_, select
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import ai, bread, config, google, guests, history, importer, kitchen, meals, oauth, pantry
+from . import ai, autoplan, bread, config, google, guests, history, importer, kitchen, meals, oauth, pantry
 from .actions import add_recipe_to_shopping, add_to_shopping, drop_stale_suggestions, recipe_change
 from . import ingredients as ing
 from .auth import hash_password, verify_password
@@ -1919,12 +1919,79 @@ async def planner_shopping(request: Request):
         current_user(request, db)
         ws = week_start(to_date(form.get("week"), date.today()))
         entries = db.scalars(select(MealPlan).where(MealPlan.day >= ws, MealPlan.day < ws + timedelta(days=7),
-                                                    MealPlan.recipe_id.is_not(None))).all()
+                                                    MealPlan.recipe_id.is_not(None),
+                                                    MealPlan.leftovers.is_(False))).all()
         n = sum(add_recipe_to_shopping(db, e.recipe, e.servings) for e in entries)
         db.commit()
     flash(request, f"Added ingredients from {len(entries)} planned meal{'s' if len(entries) != 1 else ''} "
                    f"to the shopping list ({n} lines, duplicates merged).")
     return go("/shopping")
+
+
+# ---------------------------------------------------------------- AI meal plan ("Plan the next 5 days")
+
+def ai_plan_page(request: Request, db, user, st: dict):
+    country = autoplan.country_of(db, user.id)
+    days = autoplan.views(db, st, country)
+    return render(request, "planner_ai.html", {
+        "st": st, "days": days, "budgets": autoplan.BUDGETS, "weights": autoplan.WEIGHTS,
+        "countries": autoplan.COUNTRIES, "country": country, "people": guests.known_names(db),
+        "table": autoplan.table(db, st), "flow": autoplan.flow(st), "meals": MEALS,
+        "can_apply": any(d.recipe and not d.planned and d.budget != "skip" for d in days),
+        "min_start": date.today().isoformat()}, user=user)
+
+
+@app.get("/planner/ai", response_class=HTMLResponse)
+def planner_ai(request: Request):
+    with db_session() as db:
+        user = current_user(request, db)
+        return ai_plan_page(request, db, user, autoplan.load(db, user.id, date.today()))
+
+
+@app.post("/planner/ai")
+async def planner_ai_post(request: Request):
+    form = await read_form(request)
+    do = str(form.get("do") or "save")
+    with db_session() as db:
+        user = current_user(request, db)
+        today = date.today()
+        country = str(form.get("country", ""))
+        if "country" in form and country in autoplan.COUNTRIES:
+            set_setting(db, user_key(autoplan.COUNTRY_KEY, user.id), country)
+        country = autoplan.country_of(db, user.id)
+        if do == "reset":
+            st = autoplan.new_state(today + timedelta(days=1), country,
+                                    autoplan.load(db, user.id, today).get("home") or 2)
+            autoplan.save(db, user.id, st)
+            db.commit()
+            return go("/planner/ai")
+        st = autoplan.read_form(form, autoplan.load(db, user.id, today), country, today)
+        if do == "apply":
+            added = autoplan.apply(db, st, country)
+            autoplan.save(db, user.id, autoplan.new_state(today + timedelta(days=1), country, st["home"], st["meal"]))
+            db.commit()
+            flash(request, f"Added {len(added)} meal{'s' if len(added) != 1 else ''} to the planner"
+                           + (f", {added[0].day.strftime('%a %d %b')} to {added[-1].day.strftime('%a %d %b')}."
+                              if added else "."))
+            first = date.fromisoformat(st["start"])
+            return go(f"/planner?week={week_start(first).isoformat()}")
+        if do == "plan" or do.startswith("swap:"):
+            key, model = ai_settings(db)
+            only, avoid = None, {}
+            if do.startswith("swap:"):
+                i = to_int(do[5:], -1)
+                if 0 <= i < autoplan.DAYS:
+                    only = {i}
+                    if st["days"][i].get("recipe_id"):
+                        avoid[i] = st["days"][i]["recipe_id"]
+                    st["days"][i]["locked"] = False
+            try:
+                st = await run_in_threadpool(autoplan.plan, db, st, country, key, model, only, avoid)
+            except ai.AIError as e:
+                flash(request, str(e), "error")
+        autoplan.save(db, user.id, st)
+        db.commit()
+    return go("/planner/ai")
 
 
 # ---------------------------------------------------------------- shopping list

@@ -273,6 +273,8 @@ class MealPlan(Base):
     servings: Mapped[int | None] = mapped_column(Integer, nullable=True)
     guests: Mapped[str] = mapped_column(String(500), default="")  # "for whom", same format as CookLog.guests
     cooked: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Eating a dish cooked on an earlier day (planned by the AI meal plan): nothing to cook or buy.
+    leftovers: Mapped[bool] = mapped_column(Boolean, default=False)
     # Whose cookbook this belongs to. Every user has their own; see "Per-user data" at the end of this file.
     owner_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
 
@@ -391,7 +393,8 @@ NEW_COLUMNS = {
     },
     "cookbooks": {"owner_id": OWNER_DDL},
     "cook_logs": {"owner_id": OWNER_DDL},
-    "meal_plan": {"owner_id": OWNER_DDL, "guests": "VARCHAR(500) NOT NULL DEFAULT ''"},
+    "meal_plan": {"owner_id": OWNER_DDL, "guests": "VARCHAR(500) NOT NULL DEFAULT ''",
+                  "leftovers": "BOOLEAN NOT NULL DEFAULT FALSE"},
     "shopping_items": {"owner_id": OWNER_DDL},
     "recipe_versions": {
         "source": "VARCHAR(20) NOT NULL DEFAULT ''",
