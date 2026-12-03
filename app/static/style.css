@@ -1414,3 +1414,42 @@ a.addmeal { margin-top: auto; color: var(--accent); font-size: .9rem; font-weigh
 .mode-epaper .drawer { box-shadow: none; border-left: 3px solid #000; }
 .mode-epaper .dish img, .mode-epaper .ri img { display: none; }
 .mode-tablet .ri { padding: .7rem .2rem; }
+
+/* ---------------------------------------------------------------- calendar: several guests (v1.14)
+   all selected people served that day = dark fill, only some of them = light fill + initials, none = faded */
+.guestpick .tag.on::before { content: "✓ "; font-weight: 700; }
+.guestpick .tag.clear { border-style: dashed; }
+.flegend { display: flex; gap: .4rem 1.2rem; flex-wrap: wrap; align-items: center; font: 400 .8rem var(--sans); color: var(--muted); margin: -.4rem 0 1rem; }
+.flegend i { display: inline-block; width: 14px; height: 14px; border-radius: 3px; vertical-align: -2px; margin-right: .4rem; }
+.flegend i.all { background: var(--accent); }
+.flegend i.some { background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--line); }
+.flegend b { color: var(--text); font-weight: 600; }
+.calday.all { background: var(--accent) !important; }
+.calday.all .num, .calday.all .calitem, .calday.all .calitem a, .calday.all .calitem small { color: var(--accent-ink) !important; }
+.calday.all .calitem { border-left-color: var(--accent-ink); }
+.calday.all .calitem a { text-decoration-color: rgba(255, 250, 243, .45); }
+.calday.some { background: var(--accent-soft) !important; }
+.cal.filtered .calday.none .calitem { opacity: .35; }
+.calday .who { display: flex; flex-wrap: wrap; gap: 3px; margin-top: auto; }
+.calday .who span { font: 700 .6rem/1 var(--sans); min-width: 17px; height: 17px; padding: 0 3px; box-sizing: border-box; border-radius: 99px; display: inline-flex; align-items: center; justify-content: center; background: var(--accent); color: var(--accent-ink); }
+.calday .who span.off { background: none; color: var(--muted); box-shadow: inset 0 0 0 1px var(--line); }
+.mm .g > a.s { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.ylegend .dot.s { background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--line); }
+@media (max-width: 640px) {
+  .calitem small { display: none; }
+  .calday .who span { min-width: 9px; width: 9px; height: 9px; padding: 0; font-size: 0; }
+  .calday .who { gap: 2px; }
+}
+/* e-paper: black for "all", plain white with the initials for "some" */
+.mode-epaper .flegend i.all { background: #000; }
+.mode-epaper .flegend i.some { background: #fff; border: 1.5px solid #000; box-sizing: border-box; }
+.mode-epaper .calday.all { background: #000 !important; }
+.mode-epaper .calday.all .num { color: #fff !important; }
+.mode-epaper .calday.all .calitem, .mode-epaper .calday.all .calitem a, .mode-epaper .calday.all .calitem small { background: #fff; color: #000 !important; }
+.mode-epaper .calday.some { background: #fff !important; }
+.mode-epaper .calday .who span { background: #000; color: #fff; }
+.mode-epaper .calday .who span.off { background: #fff; color: #000; border: 1.5px solid #000; }
+.mode-epaper .cal.filtered .calday.none .calitem { opacity: 1; border-style: dotted; }
+.mode-epaper .cal.filtered .calday.none .calitem, .mode-epaper .cal.filtered .calday.none .calitem * { color: #777 !important; }
+.mode-epaper .mm .g > a.s { background: #fff; color: #000; border: 2px solid #000; box-sizing: border-box; }
+.mode-epaper .ylegend .dot.s { background: #fff; border: 2px solid #000; box-sizing: border-box; }

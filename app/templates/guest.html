@@ -24,7 +24,7 @@
 <div class="gb">
   <div class="gbmain">
   {% if view == 'year' %}
-    {{ year_view(yv, url ~ '?view=year&', name) }}
+    {{ year_view(yv, url ~ '?view=year&', '&guest=' ~ name|urlencode) }}
   {% else %}
     {% for y, visits in gb.years %}
     {% set n = namespace(d=0) %}{% for d, ls in visits %}{% set n.d = n.d + ls|length %}{% endfor %}

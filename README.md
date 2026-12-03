@@ -42,7 +42,7 @@ from desktop and phone browsers on the home network.
 | Twists (AI) | "✦ Add a twist" asks Claude for 4 smart ideas that give the dish a new character (e.g. smoky, lighter, texture, another cuisine), optionally steered with free text ("spicier", "use the leftover feta"). They show as faded cards in a **Twists** section below the recipe with a one-line summary and how much changes; "Preview side by side" opens the same comparison page with **Save as a variation** (its own recipe, linked back, "A variation of …" on its page), **Apply to my recipe** (old version kept) or Discard. Saved twists stay as normal cards. |
 | History | Every edit, applied review or twist, change from Claude and rollback keeps the previous content (title, description, servings, times, ingredients, steps, notes, bread formula) together with **what** changed, **when** and **who or what** made the change (the person's name, Kitchen review, Twist, Claude connector, Rolled back; the first version says Imported from <site> or Created). "↺ History · N" on the recipe page opens the History page: versions newest first on the left (date, what, source badge, a short summary of the change), the chosen version on the right as a recipe with **tracked changes** (struck out / marked): *What this change did*, *Changes since, up to today* or *Just this version*. From any earlier version: **Roll back to this version** (the recipe keeps its place, cookbooks, plans and log; today's version becomes a new version, so a rollback can be undone) or **New recipe from this version** (named, linked as a variation, gets a copy of the photo). Both go through one dialog with the two choices. |
 | Cookbooks | User-defined collections (name, description, colour). A recipe can be in several cookbooks. Add/remove recipes from either side. |
-| Cooking calendar | Log what was cooked, on which date, **for whom** (free text, comma separated), notes and rating. Month grid view, list of the month, filter by person; **Year view** (12 small months, any year) with the person's days highlighted and a strip of years with visits per month. Each recipe page shows how often and when it was cooked, with history. Entries can be for a recipe or free text ("Leftover stir fry"). |
+| Cooking calendar | Log what was cooked, on which date, **for whom** (free text, comma separated), notes and rating. Month grid view, list of the month, filter by **one or more people** (days where all of them were served filled dark, days with only some of them filled light); **Year view** (12 small months, any year) with the person's days highlighted and a strip of years with visits per month. Each recipe page shows how often and when it was cooked, with history. Entries can be for a recipe or free text ("Leftover stir fry"). |
 | Guest book | Everyone you cook for (every name in "for whom"), A–Z with meals and last dish. Per person: **everything they were ever served** (all years, by visit, who else came, notes, ratings, "served 2×"), a Meals / Year toggle, and an **At the table** card: allergies, intolerances, likes and dislikes (a like or dislike can be strong: "loves" / "really dislikes"), plus notes, what is coming up for them, favourites and well-rated dishes they never had. |
 | Food warnings | Planned meals have a **for whom**. Allergies and intolerances always warn, strong likes and dislikes too: on the planner entry, in a heads-up after adding, as notes in the margin of the recipe's ingredients (with swaps, e.g. "Try olive oil"), and in "Who's coming?". Common allergens know their ingredients ("Lactose" = milk, cream, butter, cheese…, not coconut milk). |
 | Meal planner | Week view (Mon–Sun) with meals breakfast / lunch / dinner / snack. "+ add" opens **Who's coming?** (a side panel on wide screens, a page on phones): pick the people, see what the table needs, then recipes sorted into *They'll love it*, *Fine for everyone*, *Needs a swap*, *Not for this table*; picking a clash asks first and offers better fits. Or add a note ("Eating out"). Mark a planned meal as cooked (creates a calendar entry with the same people). Navigate weeks. |
@@ -329,11 +329,22 @@ entry and redirects to that week, flashing a heads-up if it clashes with someone
 
 Month grid (weeks start Monday) using `calendar.Calendar(0).monthdatescalendar`. Days outside the month are
 dimmed; today is outlined. A "Cooked for" tag bar lists every distinct name ever entered in `guests`
-(split on commas) plus guest-book names; clicking filters by that exact name (case-insensitive, so "Anna" doesn't
-match "Annabel") and shows a link to the person's guest page. The log form has a datalist of these names. On phones
-(< 640 px) entries collapse into small coloured bars. A Month | Year switch: `?view=year&year=YYYY[&guest=]` shows a
-strip of all years with the log (visits or meals per month as bars), 12 mini months (days cooked are dotted, the
-person's days filled; each day links to its month and has the dishes as tooltip) and that year's list.
+(split on commas) plus guest-book names. **Several people can be picked (v1.14):** each chip toggles that person in or
+out (✓ on the picked ones, "Clear" resets to "Everyone"); the selection is the repeated query parameter
+`?guest=Anna&guest=Tom` (one `guest=` still works; names match exactly and case-insensitively, so "Anna" doesn't match
+"Annabel"). With a selection, `guests.day_states()` looks at **each day as a whole** (all its meals together): a day
+where *every* picked person was served is filled dark (accent background, light text), a day where only *some* of
+them were is filled light (accent-soft) and shows one small chip per picked person, filled for those served and
+outlined for those missing (initials; more letters where two names would clash, e.g. Om/Op); days where something
+was cooked for none of them stay in the grid, faded. A legend above the grid counts both ("All three were served ·
+4 days", "Some of them · 5 days"; with one person only "Served to Anna"). The list below becomes "Served to Anna, Tom
+or Lena" (meals with at least one of them). One person → link to their guest page; several → "Guest books: Anna ·
+Tom · Lena". Month and year links keep the selection. E-paper: "all" days black with white entry boxes, "some" days
+plain white with the black/outlined initials (no grey, no hatching). On phones (< 640 px) entries collapse and the
+initials become dots. The log form has a datalist of these names. A Month | Year switch:
+`?view=year&year=YYYY[&guest=…]` shows a strip of all years with the log (visits or meals per month as bars), 12 mini
+months (days cooked are dotted; with a selection, days with all of them filled, days with some of them lightly
+filled; each day links to its month and has the dishes, and who was missing, as tooltip) and that year's list.
 
 ### 6.6e Guest book and food warnings (`app/guests.py`)
 
@@ -771,7 +782,7 @@ session. Errors render `error.html` with code and friendly text.
 | POST `/import/url`, `/import/photo` | return the pre-filled recipe form (not saved yet) |
 | GET `/cookbooks`, POST `/cookbooks/new` | list + create |
 | GET `/cookbooks/{id}`; POST `…/edit`, `…/add`, `…/remove/{rid}`, `…/delete` | cookbook page and actions |
-| GET `/calendar?month=YYYY-MM&guest=Name`, `/calendar?view=year&year=YYYY&guest=Name`; POST `/calendar/new`, `/calendar/{id}/delete` | cooking calendar |
+| GET `/calendar?month=YYYY-MM&guest=Name[&guest=Name…]`, `/calendar?view=year&year=YYYY&guest=Name[&guest=…]`; POST `/calendar/new`, `/calendar/{id}/delete` | cooking calendar |
 | GET `/guests`, `/guests/{name}[?view=year&year=]`; POST `/guests/new`, `/guests/{name}/traits`, `/guests/{name}/traits/{i}/delete`, `/guests/{name}/notes` | guest book (6.6e) |
 | GET `/planner?week=YYYY-MM-DD`, `/planner/pick`; POST `/planner/add` (+`guests`), `/{id}/delete`, `/{id}/move`, `/{id}/cooked`, `/{id}/guests`, `/planner/shopping` | meal planner |
 | GET `/shopping`, `/shopping.txt`; POST `/shopping/add`, `/{id}/toggle` (JSON if `x-requested-with: fetch`), `/{id}/delete`, `/shopping/clear` (`what=all` clears everything, else checked only) | shopping list |
@@ -866,8 +877,8 @@ then the "book design layer", then e-paper/tablet overrides that must win over i
   `base.html` puts `class="mode-{{ mode }}"` on `<body>`. All mode styling is CSS scoped under
   `.mode-tablet` / `.mode-epaper`; templates differ only where noted.
 - Build line: the same footer shows, right-aligned (below on phones), which build is running as a quiet colophon in
-  small italic serif, muted: "Cookbook 1.13 · Build 43 · 3f9c2ab · 1 Dec 2026" (`APP_VERSION` in `config.py`, CI run
-  number, short commit, build date; hover shows the full UTC time and commit). Without build args: "Cookbook 1.13 ·
+  small italic serif, muted: "Cookbook 1.14 · Build 43 · 3f9c2ab · 1 Dec 2026" (`APP_VERSION` in `config.py`, CI run
+  number, short commit, build date; hover shows the full UTC time and commit). Without build args: "Cookbook 1.14 ·
   local build". E-paper: upright, full black. Not shown in cook mode or when signed out.
 - Switching: a small footer on every signed-in page ("Display: Standard · Tablet · E-paper") and a card picker
   in Settings → "Display mode for this device".
@@ -1116,6 +1127,13 @@ OCI labels (links the package to the repo), using `GITHUB_TOKEN` with `packages:
     Marking cooked logs "Anna, Tom". Year view: 12 months, Anna's days filled. Another user sees none of it. The
     connector's `plan_meal` with guests returns the warnings; `get_guests(name)` returns every meal served.
     Starting a v1.12 database adds `meal_plan.guests` and the `guests` table (SQLite and Postgres 16).
+30. Several guests in the calendar (v1.14, `calendar-filter-proposals/test_multi_guest.py` in the project files):
+    November with Anna, Tom and Lena on the 1st, Tom on the 5th, Anna at lunch and Tom & Lena at dinner on the 7th,
+    "Annabel" on the 12th, nobody on the 14th, Anna & Lena on the 20th. Picking Anna + Tom + Lena: 1st and 7th dark,
+    5th and 20th light with chips (5th: T filled, A and L outlined), 12th and 14th faded; legend "All three were
+    served · 2 days", "Some of them · 2 days"; Tom's chip link removes Tom, Oma's adds Oma; the list has the 5 meals
+    for them. `?guest=anna` alone: "Served to Anna · 3 days", no light days. Year view counts the same; Anna's guest
+    page year view still works. Renders in e-paper and tablet mode.
 
 ---
 

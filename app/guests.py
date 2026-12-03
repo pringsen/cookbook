@@ -359,6 +359,63 @@ def never_served(db, logs: list[CookLog], guest: Guest | None, limit: int = 4) -
     return out
 
 
+def selection(names) -> list[str]:
+    """A "Cooked for" selection from query values (str or list, each may hold commas), de-duplicated."""
+    if isinstance(names, str):
+        names = [names]
+    return split_names(", ".join(n for n in (names or []) if n))
+
+
+def served_any(text: str | None, sel: list[str]) -> bool:
+    have = {n.lower() for n in split_names(text)}
+    return any(n.lower() in have for n in sel)
+
+
+@dataclass
+class DayState:
+    state: str            # "all": every selected person was served that day; "some": only part of them; "none"
+    hit: list[str]        # the selected people who were served that day
+    missing: list[str]
+
+
+def day_states(logs: list[CookLog], sel: list[str]) -> dict[date, DayState]:
+    """Per day (all meals of the day together), which of the selected people were served."""
+    who: dict[date, set[str]] = {}
+    for l in logs:
+        who.setdefault(l.cooked_on, set()).update(n.lower() for n in split_names(l.guests))
+    out = {}
+    for d, names in who.items():
+        hit = [n for n in sel if n.lower() in names]
+        out[d] = DayState("all" if sel and len(hit) == len(sel) else "some" if hit else "none", hit,
+                          [n for n in sel if n.lower() not in names])
+    return out
+
+
+def initials(sel: list[str]) -> dict[str, str]:
+    """Short labels for the day chips: first letter, or more letters where two people would clash (Oma/Opa)."""
+    out = {}
+    for n in sel:
+        k = 1
+        while k < len(n) and any(o != n and o[:k].lower() == n[:k].lower() for o in sel):
+            k += 1
+        out[n] = n[:k]
+    return out
+
+
+def all_label(sel: list[str]) -> str:
+    """Legend text for a day where everyone selected was served."""
+    if len(sel) == 1:
+        return f"Served to {sel[0]}"
+    if len(sel) == 2:
+        return "Both were served"
+    words = {3: "three", 4: "four", 5: "five", 6: "six"}
+    return f"All {words.get(len(sel), len(sel))} were served"
+
+
+def names_text(sel: list[str], last: str = "and") -> str:
+    return sel[0] if len(sel) == 1 else ", ".join(sel[:-1]) + f" {last} " + sel[-1]
+
+
 # ---------------------------------------------------------------- year at a glance
 
 @dataclass
@@ -367,19 +424,22 @@ class Month:
     weeks: list[list[date | None]]
 
 
-def year_view(logs: list[CookLog], guest: str, year: int) -> dict:
-    """Data for the 12-month view. `logs` are all cooking-log rows (any year); days with `guest` are highlighted."""
+def year_view(logs: list[CookLog], guest, year: int) -> dict:
+    """Data for the 12-month view. `logs` are all cooking-log rows (any year); `guest` is one name or a list of
+    names: days where all of them were served are filled, days with only some of them lightly."""
+    sel = selection(guest)
     in_year = [l for l in logs if l.cooked_on.year == year]
     cooked: dict[date, list[CookLog]] = {}
     for l in in_year:
         cooked.setdefault(l.cooked_on, []).append(l)
-    hit = {d for d, ls in cooked.items() if any(has_name(l.guests, guest) for l in ls)} if guest else set()
+    states = day_states(in_year, sel) if sel else {}
+    hit = {d for d, s in states.items() if s.state == "all"}
     months = []
     c = cal.Calendar(firstweekday=0)
     for m in range(1, 13):
         weeks = [[d if d.month == m else None for d in w] for w in c.monthdatescalendar(year, m)]
         months.append(Month(date(year, m, 1), weeks))
-    mine = [l for l in logs if (has_name(l.guests, guest) if guest else True)]
+    mine = [l for l in logs if (served_any(l.guests, sel) if sel else True)]
     years = sorted({l.cooked_on.year for l in logs} | {year, date.today().year})
     strip = []
     for y in years:
@@ -389,10 +449,11 @@ def year_view(logs: list[CookLog], guest: str, year: int) -> dict:
             per_month[l.cooked_on.month - 1] += 1
         strip.append({"year": y, "days": len({l.cooked_on for l in ys}), "meals": len(ys), "months": per_month,
                       "max": max(per_month) or 1})
-    listed = sorted((l for l in in_year if (has_name(l.guests, guest) if guest else True)),
+    listed = sorted((l for l in in_year if (served_any(l.guests, sel) if sel else True)),
                     key=lambda l: (l.cooked_on, l.id), reverse=True)
-    return {"year": year, "months": months, "cooked": cooked, "hit": hit, "strip": strip, "list": listed,
-            "days": len({l.cooked_on for l in listed})}
+    return {"year": year, "months": months, "cooked": cooked, "hit": hit, "states": states, "sel": sel,
+            "strip": strip, "list": listed, "days": len({l.cooked_on for l in listed}),
+            "n_all": len(hit), "n_some": sum(1 for s in states.values() if s.state == "some")}
 
 
 def parse_traits_form(form) -> dict | None:
