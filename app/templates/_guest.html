@@ -9,25 +9,26 @@
 
 {% macro guest_link(name) -%}<a href="/guests/{{ name|urlencode }}">{{ name }}</a>{%- endmacro %}
 
-{% macro year_view(yv, base, guest) -%}
-{# yv from guests.year_view; base = URL prefix that takes &year= ; guest = highlighted name or "" #}
+{% macro year_view(yv, base, gq) -%}
+{# yv from guests.year_view; base = URL prefix that takes year= ; gq = "&guest=A&guest=B" for the selected people #}
+{% set sel = yv.sel %}
 <div class="ystrip">
   {% for s in yv.strip %}
   <a class="{{ 'on' if s.year == yv.year }}" href="{{ base }}year={{ s.year }}">
-    <b>{{ s.year }}</b><small>{% if guest %}{{ s.days }} visit{{ 's' if s.days != 1 }}{% else %}{{ s.meals }} meal{{ 's' if s.meals != 1 }}{% endif %}</small>
+    <b>{{ s.year }}</b><small>{% if sel %}{{ s.days }} visit{{ 's' if s.days != 1 }}{% else %}{{ s.meals }} meal{{ 's' if s.meals != 1 }}{% endif %}</small>
     <span class="bars" aria-hidden="true">{% for c in s.months %}<i class="{{ 'a' if c }}" style="height:{{ (3 + 15 * c / s.max)|round|int if c else 2 }}px"></i>{% endfor %}</span>
   </a>
   {% endfor %}
 </div>
-<div class="ylegend">{% if guest %}<span><i class="dot a"></i>served to {{ guest }}</span><span><i class="dot c"></i>cooked, without {{ guest }}</span>{% else %}<span><i class="dot a"></i>something was cooked</span>{% endif %}</div>
+<div class="ylegend">{% if sel|length > 1 %}<span><i class="dot a"></i>{{ yv.n_all }} day{{ 's' if yv.n_all != 1 }}: {{ 'both' if sel|length == 2 else 'all ' ~ sel|length }} were served</span><span><i class="dot s"></i>{{ yv.n_some }} day{{ 's' if yv.n_some != 1 }}: some of them</span><span><i class="dot c"></i>cooked, without them</span>{% elif sel %}<span><i class="dot a"></i>served to {{ sel[0] }}</span><span><i class="dot c"></i>cooked, without {{ sel[0] }}</span>{% else %}<span><i class="dot a"></i>something was cooked</span>{% endif %}</div>
 <div class="months">
   {% for m in yv.months %}
   <div class="mm">
-    <h4><a href="/calendar?month={{ m.first.strftime('%Y-%m') }}{{ '&guest=' ~ guest|urlencode if guest }}">{{ m.first.strftime('%B') }}</a></h4>
+    <h4><a href="/calendar?month={{ m.first.strftime('%Y-%m') }}{{ gq }}">{{ m.first.strftime('%B') }}</a></h4>
     <div class="g">
       {% for w in m.weeks %}{% for d in w %}
         {% if d %}{% set ls = yv.cooked.get(d) %}
-          {% if ls %}<a class="{{ 'a' if (d in yv.hit or not guest) else 'c' }}{{ ' today' if d == today }}" href="/calendar?month={{ d.strftime('%Y-%m') }}{{ '&guest=' ~ guest|urlencode if guest }}" title="{{ d.strftime('%a %d %b') }}: {% for l in ls %}{{ l.label }}{{ ' (for ' ~ l.guests ~ ')' if l.guests }}{{ '; ' if not loop.last }}{% endfor %}">{{ d.day }}</a>
+          {% if ls %}{% set st = yv.states.get(d) %}<a class="{{ 'a' if not sel else {'all': 'a', 'some': 's'}.get(st.state, 'c') }}{{ ' today' if d == today }}" href="/calendar?month={{ d.strftime('%Y-%m') }}{{ gq }}" title="{{ d.strftime('%a %d %b') }}: {% for l in ls %}{{ l.label }}{{ ' (for ' ~ l.guests ~ ')' if l.guests }}{{ '; ' if not loop.last }}{% endfor %}{{ ' – without ' ~ st.missing|join(', ') if st and st.state == 'some' }}">{{ d.day }}</a>
           {% else %}<span class="{{ 'today' if d == today }}">{{ d.day }}</span>{% endif %}
         {% else %}<span></span>{% endif %}
       {% endfor %}{% endfor %}

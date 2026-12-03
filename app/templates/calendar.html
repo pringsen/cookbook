@@ -8,49 +8,58 @@
 </div>
 <div class="calbar">
   <span class="seg" role="tablist">
-    <a role="tab" class="{{ 'on' if view == 'month' }}" href="/calendar{{ '?guest=' ~ guest|urlencode if guest }}">Month</a>
-    <a role="tab" class="{{ 'on' if view == 'year' }}" href="/calendar?view=year&year={{ first.year }}{{ '&guest=' ~ guest|urlencode if guest }}">Year</a>
+    <a role="tab" class="{{ 'on' if view == 'month' }}" href="/calendar?view=month{{ gq }}">Month</a>
+    <a role="tab" class="{{ 'on' if view == 'year' }}" href="/calendar?view=year&year={{ first.year }}{{ gq }}">Year</a>
   </span>
   <span class="sp"></span>
   {% if view == 'year' %}
-  <span class="yrpager"><a class="btn small" href="/calendar?view=year&year={{ yv.year - 1 }}{{ '&guest=' ~ guest|urlencode if guest }}" aria-label="Previous year">‹</a><b>{{ yv.year }}</b><a class="btn small" href="/calendar?view=year&year={{ yv.year + 1 }}{{ '&guest=' ~ guest|urlencode if guest }}" aria-label="Next year">›</a></span>
+  <span class="yrpager"><a class="btn small" href="/calendar?view=year&year={{ yv.year - 1 }}{{ gq }}" aria-label="Previous year">‹</a><b>{{ yv.year }}</b><a class="btn small" href="/calendar?view=year&year={{ yv.year + 1 }}{{ gq }}" aria-label="Next year">›</a></span>
   {% else %}
   <div class="pager">
-    <a class="btn small" href="/calendar?month={{ prev_m.strftime('%Y-%m') }}{{ '&guest=' ~ guest|urlencode if guest }}" aria-label="Previous month">‹</a>
+    <a class="btn small" href="/calendar?month={{ prev_m.strftime('%Y-%m') }}{{ gq }}" aria-label="Previous month">‹</a>
     <strong>{{ first.strftime('%B %Y') }}</strong>
-    <a class="btn small" href="/calendar?month={{ next_m.strftime('%Y-%m') }}{{ '&guest=' ~ guest|urlencode if guest }}" aria-label="Next month">›</a>
+    <a class="btn small" href="/calendar?month={{ next_m.strftime('%Y-%m') }}{{ gq }}" aria-label="Next month">›</a>
   </div>
   {% endif %}
 </div>
 {% set keep = ('view=year&year=' ~ yv.year) if view == 'year' else ('month=' ~ first.strftime('%Y-%m')) %}
 {% if people %}
-<div class="tags">
+<div class="tags guestpick">
   <span class="muted small">Cooked for:</span>
-  <a class="tag {{ 'on' if not guest }}" href="/calendar?{{ keep }}">Everyone</a>
-  {% for p in people %}<a class="tag {{ 'on' if guest|lower == p|lower }}" href="/calendar?{{ keep }}&guest={{ p|urlencode }}">{{ p }}</a>{% endfor %}
+  {% if sel %}<a class="tag clear" href="/calendar?{{ keep }}">Clear</a>{% else %}<a class="tag on" href="/calendar?{{ keep }}">Everyone</a>{% endif %}
+  {% for c in chips %}<a class="tag {{ 'on' if c.on }}" href="/calendar?{{ keep }}{{ c.q }}" aria-pressed="{{ 'true' if c.on else 'false' }}" title="{{ ('Remove ' if c.on else 'Add ') ~ c.name }}">{{ c.name }}</a>{% endfor %}
 </div>
 {% endif %}
-{% if guest %}<p class="muted small guestnote">Showing {{ guest }}. <a href="/guests/{{ guest|urlencode }}">Everything {{ guest }} was ever served ›</a></p>{% endif %}
+{% if sel and view == 'month' %}
+<div class="flegend">
+  <span><i class="all"></i><b>{{ all_label }}</b> · {{ n_all }} day{{ 's' if n_all != 1 }}</span>
+  {% if sel|length > 1 %}<span><i class="some"></i><b>Some of them</b> · {{ n_some }} day{{ 's' if n_some != 1 }}</span>{% endif %}
+  <span>Faded: cooked without {{ 'them' if sel|length > 1 else sel[0] }}</span>
+</div>
+{% endif %}
+{% if sel|length == 1 %}<p class="muted small guestnote"><a href="/guests/{{ sel[0]|urlencode }}">Everything {{ sel[0] }} was ever served ›</a></p>
+{% elif sel %}<p class="muted small guestnote">Guest books: {% for n in sel %}<a href="/guests/{{ n|urlencode }}">{{ n }}</a>{{ ' · ' if not loop.last }}{% endfor %}</p>{% endif %}
 
 {% if view == 'year' %}
 <div class="yv">
-  <div>{{ year_view(yv, '/calendar?view=year&' ~ ('guest=' ~ guest|urlencode ~ '&' if guest else ''), guest) }}</div>
+  <div>{{ year_view(yv, '/calendar?view=year' ~ gq ~ '&', gq) }}</div>
   <aside class="side">
-    <h3>{{ guest ~ ' in ' if guest else '' }}{{ yv.year }}</h3>
+    <h3>{{ sel_text ~ ' in ' if sel else '' }}{{ yv.year }}</h3>
     <ul class="ylist">{% for l in yv.list[:40] %}<li><span>{{ l.cooked_on.strftime('%d %b') }}</span>{% if l.recipe %}<a href="/recipes/{{ l.recipe.id }}">{{ l.label }}</a>{% else %}{{ l.label }}{% endif %}</li>{% else %}<li class="muted">Nothing logged.</li>{% endfor %}</ul>
     {% if yv.list|length > 40 %}<p class="muted small">…and {{ yv.list|length - 40 }} more. Open a month to see them all.</p>{% endif %}
-    <p class="tot">{{ yv.list|length }} meal{{ 's' if yv.list|length != 1 }}{% if guest %} on {{ yv.days }} visit{{ 's' if yv.days != 1 }}{% endif %} in {{ yv.year }}.</p>
-    {% if guest %}
-    <a class="btn wide" href="/guests/{{ guest|urlencode }}">Open {{ guest }}’s guest book ›</a>
+    <p class="tot">{{ yv.list|length }} meal{{ 's' if yv.list|length != 1 }}{% if sel %} on {{ yv.days }} day{{ 's' if yv.days != 1 }}{% endif %} in {{ yv.year }}.</p>
+    {% if sel|length == 1 %}
+    <a class="btn wide" href="/guests/{{ sel[0]|urlencode }}">Open {{ sel[0] }}’s guest book ›</a>
     {% if profile and profile.traits %}<div class="traits">{% for t in profile.traits if t.kind in ('allergy', 'intolerance') or t.strong %}{{ pill(t) }}{% endfor %}</div>{% endif %}
     {% endif %}
   </aside>
 </div>
 {% else %}
-<div class="cal">
+<div class="cal{{ ' filtered' if sel }}">
   {% for d in ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'] %}<div class="calh">{{ d }}</div>{% endfor %}
   {% for week in weeks %}{% for d in week %}
-  <div class="calday {{ 'other' if d.month != first.month }} {{ 'today' if d == today }}">
+  {% set st = states.get(d) if d.month == first.month else none %}
+  <div class="calday {{ 'other' if d.month != first.month }} {{ 'today' if d == today }} {{ st.state if st }}">
     <span class="num">{{ d.day }}</span>
     {% for l in by_day.get(d, []) %}
     <div class="calitem" title="{{ l.label }}{{ ' – for ' ~ l.guests if l.guests }}">
@@ -58,6 +67,7 @@
       {% if l.guests %}<small>for {{ l.guests }}</small>{% endif %}
     </div>
     {% endfor %}
+    {% if st and st.state == 'some' %}<div class="who" aria-label="Served to {{ st.hit|join(', ') }}, without {{ st.missing|join(', ') }}">{% for n in sel %}<span class="{{ '' if n in st.hit else 'off' }}" title="{{ n }}{{ '' if n in st.hit else ' – not there' }}">{{ short[n] }}</span>{% endfor %}</div>{% endif %}
   </div>
   {% endfor %}{% endfor %}
 </div>
@@ -67,7 +77,7 @@
 <div class="twocol">
 {% if view == 'month' %}
 <section>
-  <h2>This month</h2>
+  <h2>{{ 'Served to ' ~ sel_or if sel else 'This month' }}</h2>
   {% if logs %}
   <ul class="loglist">
     {% for l in logs %}
@@ -81,7 +91,7 @@
     </li>
     {% endfor %}
   </ul>
-  {% else %}<p class="empty">Nothing logged this month.</p>{% endif %}
+  {% else %}<p class="empty">{{ 'Nothing served to ' ~ sel_or ~ ' this month.' if sel else 'Nothing logged this month.' }}</p>{% endif %}
 </section>
 {% endif %}
 <section>

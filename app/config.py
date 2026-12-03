@@ -21,7 +21,7 @@ TIMEZONE = os.environ.get("TZ", "UTC")
 
 # Which build this is, shown at the bottom of every page. Baked into the image by the GitHub Actions build
 # (Dockerfile build args); a local `docker build` without them shows "local build".
-APP_VERSION = "1.13"
+APP_VERSION = "1.14"
 BUILD_NUMBER = os.environ.get("BUILD_NUMBER", "").strip()
 BUILD_SHA = os.environ.get("BUILD_SHA", "").strip()[:7]
 BUILD_DATE = os.environ.get("BUILD_DATE", "").strip()   # ISO 8601, UTC
