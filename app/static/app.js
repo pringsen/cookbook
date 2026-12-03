@@ -22,13 +22,15 @@
 
   // Show a spinner on slow forms (AI / URL import)
   document.querySelectorAll("form[data-busy]").forEach((f) =>
-    f.addEventListener("submit", () => {
-      const btn = f.querySelector("button");
+    f.addEventListener("submit", (e) => {
+      // A button marked data-nobusy (e.g. "Put in planner" on the AI plan sheet) is not slow.
+      if (e.submitter && e.submitter.hasAttribute("data-nobusy")) return;
+      const btn = (e.submitter && e.submitter.tagName === "BUTTON") ? e.submitter : f.querySelector("button");
       if (btn) btn.classList.add("busy");
       const p = document.createElement("p");
       p.className = "busynote";
-      p.textContent = f.dataset.busy;
-      f.appendChild(p);
+      p.textContent = e.submitter && e.submitter.dataset.busy ? e.submitter.dataset.busy : f.dataset.busy;
+      (f.querySelector(".busyslot") || f).appendChild(p);
     })
   );
 

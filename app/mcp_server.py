@@ -266,7 +266,7 @@ def apply_fields(ctx: Ctx, r: Recipe, a: dict) -> None:
 def plan_entry(e: MealPlan) -> dict:
     return {"entry_id": e.id, "day": e.day.isoformat(), "weekday": e.day.strftime("%A"), "meal": e.meal,
             "recipe_id": e.recipe_id, "title": e.label, "note": e.note, "servings": e.servings,
-            "guests": e.guests, "cooked": e.cooked}
+            "guests": e.guests, "cooked": e.cooked, "leftovers": e.leftovers}
 
 
 def plan_warnings(ctx: Ctx, e: MealPlan) -> list[str]:
@@ -712,7 +712,8 @@ def t_shop_plan(ctx: Ctx, a):
     start = _date(a, "start", date.today())
     days = _int(a, "days", 7, 1, 60)
     rows = ctx.db.scalars(select(MealPlan).where(MealPlan.day >= start, MealPlan.day < start + timedelta(days=days),
-                                                 MealPlan.recipe_id.is_not(None), MealPlan.cooked.is_(False))).all()
+                                                 MealPlan.recipe_id.is_not(None), MealPlan.cooked.is_(False),
+                                                 MealPlan.leftovers.is_(False))).all()
     n = sum(add_recipe_to_shopping(ctx.db, e.recipe, e.servings) for e in rows)
     ctx.db.commit()
     return {"planned_recipes": len(rows), "added_lines": n, "items": shopping_list(ctx)}
