@@ -78,6 +78,10 @@ class Recipe(Base):
     tags: Mapped[str] = mapped_column(String(500), default="")  # comma separated
     source_url: Mapped[str] = mapped_column(String(1000), default="")
     image: Mapped[str] = mapped_column(String(300), default="")  # file name in uploads
+    # Photo editor (v1.16): the photo as it was pasted or chosen, and the crop/rotate applied to it (JSON, see
+    # photos.py). `image` is always the finished picture; these only let the edit be changed later. '' = no edit.
+    image_original: Mapped[str] = mapped_column(String(300), default="", server_default="")
+    image_edit: Mapped[str] = mapped_column(Text, default="", server_default="")
     rating: Mapped[int | None] = mapped_column(Integer, nullable=True)
     favorite: Mapped[bool] = mapped_column(Boolean, default=False)
     kind: Mapped[str] = mapped_column(String(20), default="standard", server_default="standard")  # standard | bread | meal
@@ -390,6 +394,8 @@ NEW_COLUMNS = {
         "share_token": "VARCHAR(40)",
         "shared_by": "VARCHAR(120) NOT NULL DEFAULT ''",
         "shared_from_id": "INTEGER",
+        "image_original": "VARCHAR(300) NOT NULL DEFAULT ''",
+        "image_edit": "TEXT NOT NULL DEFAULT ''",
     },
     "cookbooks": {"owner_id": OWNER_DDL},
     "cook_logs": {"owner_id": OWNER_DDL},

@@ -73,13 +73,67 @@
     <input name="tags" value="{% if recipe %}{{ recipe.tags }}{% elif draft %}{{ draft.tags|join(', ') }}{% endif %}" placeholder="pasta, vegetarian, quick"></label>
   <label>Source link <input name="source_url" type="url" value="{{ src.source_url if src else '' }}" placeholder="https://"></label>
 
-  <fieldset>
-    <legend>Photo</legend>
+  <fieldset class="photo" data-photo
     {% set img = recipe.image if recipe else image_existing %}
-    {% if img %}<img class="preview" src="/media/{{ img }}" alt="">{% endif %}
+    {% if img %}data-current="/media/{{ img }}" data-src="/media/{{ (recipe.image_original if recipe and recipe.image_original else img) }}"{% endif %}
+    {% if recipe and recipe.image_original and recipe.image_edit %}data-edit="{{ recipe.image_edit }}"{% endif %}>
+    <legend>Photo</legend>
+    {% if img %}<img class="preview" src="/media/{{ img }}" alt="" data-photo-preview>{% endif %}
     {% if image_existing %}<input type="hidden" name="image_existing" value="{{ image_existing }}">{% endif %}
-    <input type="file" name="image" accept="image/*">
-    {% if recipe and recipe.image %}<label class="check"><input type="checkbox" name="remove_image" value="1"> Remove photo</label>{% endif %}
+    <input type="file" name="image" accept="image/*" data-photo-file>
+    <input type="hidden" name="image_edit" value="" data-photo-edit>
+    {% if recipe and recipe.image %}<label class="check" data-photo-remove><input type="checkbox" name="remove_image" value="1"> Remove photo</label>{% endif %}
+    {# The editor below is filled in by app.js; without JavaScript the plain file field above is used. #}
+    <div class="ph-js" hidden>
+      <div class="ph-zone" data-photo-zone tabindex="0" spellcheck="false" aria-label="Paste a picture here">
+        <div class="ph-ico">▣</div>
+        <div class="ph-big">Paste a picture</div>
+        <div class="ph-sub"><span class="desk-only"><kbd>Ctrl</kbd> + <kbd>V</kbd> anywhere on this page, drop a file here, or <button type="button" class="linkish" data-photo-choose>choose a file</button></span><span class="touch-only">Tap Paste, pick a photo or take one.</span></div>
+        <div class="ph-btns touch-only">
+          <button type="button" class="btn small" data-photo-paste>📋 Paste</button>
+          <button type="button" class="btn small" data-photo-choose>▣ Choose</button>
+          <button type="button" class="btn small" data-photo-camera>◉ Camera</button>
+        </div>
+        <p class="ph-hint" data-photo-hint hidden></p>
+      </div>
+      <p class="muted small ph-note" data-photo-note>Copied from a website, WhatsApp, Photos or a screenshot tool? Paste works for all of them. You can rotate and crop before saving.</p>
+      <div class="ph-have" data-photo-have hidden>
+        <img src="" alt="" data-photo-have-img>
+        <div class="ph-have-acts">
+          <button type="button" class="btn small" data-photo-open>Crop &amp; rotate</button>
+          <span class="muted small">Replace: paste <kbd>Ctrl V</kbd>, drop, or <button type="button" class="linkish" data-photo-choose>choose a file</button></span>
+          <button type="button" class="linkish small" data-photo-drop>Remove photo</button>
+        </div>
+      </div>
+      <div class="ph-editor" data-photo-editor hidden>
+        <div class="ph-top"><span data-photo-status></span><span class="desk-only">Replace: paste <kbd>Ctrl V</kbd>, drop, or <button type="button" class="linkish" data-photo-choose>choose a file</button></span></div>
+        <div class="ph-ed">
+          <div class="ph-stage" data-photo-stage>
+            <canvas data-photo-canvas></canvas>
+            <div class="ph-crop" data-photo-crop>
+              <i data-h="nw"></i><i data-h="ne"></i><i data-h="sw"></i><i data-h="se"></i>
+              <u data-h="n"></u><u data-h="s"></u><u data-h="w"></u><u data-h="e"></u>
+            </div>
+          </div>
+          <div class="ph-panel">
+            <div><div class="ph-k">Rotate</div><div class="ph-row">
+              <button type="button" class="btn small" data-photo-rot="-1"><b>⟲</b> Left</button>
+              <button type="button" class="btn small" data-photo-rot="1"><b>⟳</b> Right</button>
+              <button type="button" class="btn small" data-photo-flip><b>⇋</b> Flip</button></div></div>
+            <div><div class="ph-k">Straighten</div>
+              <input type="range" min="-10" max="10" step="0.5" value="0" class="ph-ruler" data-photo-angle aria-label="Straighten">
+              <div class="ph-deg"><span>−10°</span><b data-photo-angle-out>0°</b><span>+10°</span></div></div>
+            <div><div class="ph-k">Crop shape</div><div class="ph-row" data-photo-shapes>
+              <button type="button" class="chip on" data-shape="free">Free</button>
+              <button type="button" class="chip" data-shape="1.3333">4:3</button>
+              <button type="button" class="chip" data-shape="1">Square</button>
+              <button type="button" class="chip" data-shape="1.7778">Wide 16:9</button></div></div>
+            <div class="ph-foot"><button type="button" class="linkish" data-photo-reset>Reset</button><button type="button" class="linkish" data-photo-drop>Remove photo</button></div>
+            <p class="muted small ph-help">Drag the corners to crop. The edit is applied when you save the recipe; the original is kept so you can crop it again later.</p>
+          </div>
+        </div>
+      </div>
+    </div>
   </fieldset>
 
   {% if cookbooks %}

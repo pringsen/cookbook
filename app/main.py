@@ -18,7 +18,7 @@ from sqlalchemy import func, or_, select
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import ai, autoplan, bread, config, google, guests, history, importer, kitchen, meals, oauth, pantry
+from . import ai, autoplan, bread, config, google, guests, history, importer, kitchen, meals, oauth, pantry, photos
 from .actions import add_recipe_to_shopping, add_to_shopping, drop_stale_suggestions, recipe_change
 from . import ingredients as ing
 from .auth import hash_password, verify_password
@@ -579,24 +579,66 @@ def set_parts(db, meal: Recipe, form) -> None:
         meal.parts.append(MealPart(recipe_id=rid, role=role, position=pos, servings=s))
 
 
+def store_image(img: Image.Image, max_side: int) -> str:
+    img = img.copy()
+    img.thumbnail((max_side, max_side))
+    name = f"{uuid.uuid4().hex}.jpg"
+    img.save(config.UPLOAD_DIR / name, "JPEG", quality=88 if max_side > 1600 else 85)
+    return name
+
+
+def upload_path(name: str):
+    if not name or "/" in name or ".." in name:
+        return None
+    p = config.UPLOAD_DIR / name
+    return p if p.is_file() else None
+
+
 async def apply_image(r: Recipe, form) -> None:
+    """Photo field of the recipe form. With the photo editor (v1.16) the form also sends `image_edit`: the crop and
+    rotation to apply to the photo as pasted or chosen (or, without a new photo, to the original kept from last
+    time). The original is kept in image_original so the edit can be changed later; see photos.py."""
     upload = form.get("image")
-    if form.get("remove_image"):
-        delete_image(r.image)
-        r.image = ""
+    data = b""
     if upload is not None and getattr(upload, "filename", ""):
         data = await upload.read()
-        if data:
-            try:
-                name = save_image(data)
-            except Exception:
-                raise HTTPException(400, "That file doesn't look like an image.")
-            delete_image(r.image)
-            r.image = name
-    elif form.get("image_existing") and not r.image:
+    if form.get("remove_image"):
+        for name in {r.image, r.image_original}:
+            delete_image(name)
+        r.image, r.image_original, r.image_edit = "", "", ""
+    edit = photos.parse(form.get("image_edit"))
+    if data:
+        try:
+            img = Image.open(io.BytesIO(data))
+            img = ImageOps.exif_transpose(img).convert("RGB")
+        except Exception:
+            raise HTTPException(400, "That file doesn't look like an image.")
+        old = {r.image, r.image_original}
+        if edit is None:
+            r.image, r.image_original, r.image_edit = store_image(img, 1600), "", ""
+        else:
+            r.image_original = store_image(img, photos.MAX_ORIGINAL)
+            r.image = store_image(photos.apply(img, edit), photos.MAX_FINAL)
+            r.image_edit = json.dumps(edit)
+        for name in old:
+            delete_image(name)
+        return
+    if not r.image and form.get("image_existing"):
         name = str(form.get("image_existing"))
-        if "/" not in name and (config.UPLOAD_DIR / name).exists():
+        if upload_path(name):
             r.image = name
+    if edit is not None and r.image:
+        src = r.image_original if upload_path(r.image_original) else r.image
+        path = upload_path(src)
+        if not path:
+            return
+        try:
+            final = store_image(photos.apply(photos.load(path), edit), photos.MAX_FINAL)
+        except Exception:
+            raise HTTPException(400, "That photo couldn't be edited.")
+        if r.image != src:
+            delete_image(r.image)
+        r.image, r.image_original, r.image_edit = final, src, json.dumps(edit)
 
 
 @app.post("/recipes/new")
@@ -761,6 +803,7 @@ async def recipe_delete(request: Request, rid: int):
         current_user(request, db)
         r = recipe_or_404(db, rid)
         delete_image(r.image)
+        delete_image(r.image_original)
         title = r.title
         for l in r.logs:  # keep the name in the cooking calendar
             l.title = l.title or title
@@ -2201,8 +2244,9 @@ async def settings_user_delete(request: Request, uid: int):
             raise HTTPException(403)
         u = db.get(User, uid)
         if u:
-            images = list(db.scalars(select(Recipe.image).where(Recipe.owner_id == uid, Recipe.image != "")
-                                     .execution_options(all_owners=True)))
+            images = [n for row in db.execute(select(Recipe.image, Recipe.image_original)
+                                              .where(Recipe.owner_id == uid).execution_options(all_owners=True))
+                      for n in row if n]
             for key in ("pantry_staples", "kiosk_token"):
                 s = db.get(Setting, user_key(key, uid))
                 if s:

@@ -30,7 +30,7 @@ from desktop and phone browsers on the home network.
 
 | Feature | What the user can do |
 |---|---|
-| Recipes | Write, edit, delete recipes with photo, description, servings, prep/cook time, ingredients (with sections), steps, notes, tags, source link, 1–5 star rating, favourite flag. Search, filter by tag/favourite, sort A–Z / newest / best rated. **Quick find**: press `/` (or Ctrl/⌘+K, or the search box in the top bar) on any page for results as you type, grouped by where the words were found, with Enter to open, Shift+Enter for cook mode, and quick actions (plan it, add to the shopping list, what can I cook with it). **What can I cook?** (`/pantry`, "By ingredient"): list what you have as chips; recipes that use them are sorted into *ready to cook*, *missing one thing* and *missing two or three*, with one button to put what's missing on the shopping list. Pantry staples (salt, oil…) are always assumed and editable in Settings. Scale ingredient quantities to any number of servings. Print view. |
+| Recipes | Write, edit, delete recipes with photo, description, servings, prep/cook time, ingredients (with sections), steps, notes, tags, source link, 1–5 star rating, favourite flag. **Photo**: paste a picture straight from the clipboard (Ctrl/⌘+V anywhere on the form; on phones a Paste button, Choose and Camera), drop it or choose a file, then **rotate** (90° left/right), **flip**, **straighten** (±10°) and **crop** (free, 4:3, square or 16:9) right in the form; the original is kept so the crop can be changed later (6.6g). Search, filter by tag/favourite, sort A–Z / newest / best rated. **Quick find**: press `/` (or Ctrl/⌘+K, or the search box in the top bar) on any page for results as you type, grouped by where the words were found, with Enter to open, Shift+Enter for cook mode, and quick actions (plan it, add to the shopping list, what can I cook with it). **What can I cook?** (`/pantry`, "By ingredient"): list what you have as chips; recipes that use them are sorted into *ready to cook*, *missing one thing* and *missing two or three*, with one button to put what's missing on the shopping list. Pantry staples (salt, oil…) are always assumed and editable in Settings. Scale ingredient quantities to any number of servings. Print view. |
 | Photo import (AI) | Upload one or more photos (cookbook page, handwritten card, screenshot). Claude (Anthropic API) transcribes them into a recipe draft, which the user reviews in the normal edit form before saving. Optionally keeps the first photo as recipe picture. |
 | URL import | Paste a recipe URL. The page's schema.org/Recipe data is parsed (recipe-scrapers, then own JSON-LD parser). If the page has no structured data and AI is configured, Claude reads the page text. Recipe image is downloaded. Result opens as a draft in the edit form. |
 | Manual entry | "Write a recipe" form. |
@@ -124,6 +124,7 @@ cookbook/
     ├── pantry.py              # "What can I cook?" ingredient matching + quick find results (6.6d)
     ├── guests.py              # guest book, food profiles, matching + warnings, year view (6.6e)
     ├── autoplan.py            # AI meal plan for the next 5 days, public holidays, rule checks (6.6f)
+    ├── photos.py              # photo editor: rotate / flip / straighten / crop applied with Pillow (6.6g)
     ├── actions.py             # changes shared by web and MCP: shopping merge, recipe_change() versioning
     ├── oauth.py               # OAuth 2.1 server for the Claude connector + bearer token check (6.8)
     ├── google.py              # Sign in with Google (OpenID Connect client) (6.9)
@@ -197,7 +198,8 @@ Helpers `get_setting(db, key, default)` and `set_setting(db, key, value)`.
 **recipes**: `id` · `title` str(300) indexed · `description` text · `servings` int null · `prep_minutes` int null ·
 `cook_minutes` int null · `ingredients` text (one ingredient per line; a line ending in `:` or starting with `#`
 is a section header) · `instructions` text (one step per line; header rule same as ingredients) · `notes` text ·
-`tags` str(500) (comma separated) · `source_url` str(1000) · `image` str(300) (file name in uploads) ·
+`tags` str(500) (comma separated) · `source_url` str(1000) · `image` str(300) (file name in uploads) · `image_original` str(300) default "" (v1.16: the photo as pasted or
+chosen, kept so the edit can be changed) · `image_edit` text default "" (v1.16: JSON of the edit, 6.6g) ·
 `rating` int null (1–5) · `favorite` bool · `kind` str(20) `standard|bread|meal` (default standard) · `bread` text (JSON
 bread spec, see 6.7; empty for standard recipes) · `serve_at` str(5) (meals: usual serving time `HH:MM`, default '') ·
 For a meal, `ingredients` is empty and `instructions` holds the "Bring it together" steps. · `created_by_id` FK users ON DELETE SET NULL · `created_at` ·
@@ -409,9 +411,36 @@ filled; each day links to its month and has the dishes, and who was missing, as 
 * Portions: people at home + that day's guests; a cooking day adds the portions of the days eating its leftovers.
   "Put in planner" writes one `meal_plan` row per planned day with servings, guests and `leftovers`.
 
+### 6.6g Photo: paste, rotate and crop (`app/photos.py`, `static/app.js`, v1.16)
+
+The Photo box of the recipe form (new, edit, drafts from import). Without JavaScript it is the plain file field.
+With JavaScript:
+- **No photo**: a dashed box "Paste a picture": Ctrl/⌘+V anywhere on the page, drop a file, or "choose a file"
+  (phones, `pointer: coarse`: Paste / Choose / Camera buttons; Paste uses `navigator.clipboard.read()`, and where the
+  browser doesn't allow it (plain http, Firefox) says "Long-press inside this box and choose Paste"; the box is
+  `contenteditable` on phones only for that menu, typing is blocked). A text paste into a text field stays text; an
+  image paste anywhere else (or with no text on the clipboard) becomes the photo. A non-picture says so.
+- **A photo is saved**: the picture with "Crop & rotate", "Replace: paste / drop / choose a file" and "Remove photo".
+- **Editor** (opens after a paste/drop/choose, or on "Crop & rotate"): status line ("Pasted from clipboard · 900 ×
+  1200 px"), the picture on a dark stage (max 600×480; phones full width, 60 % of the screen high) with a crop frame
+  (rule-of-thirds grid, corner and edge handles, drag inside to move; pointer events, works with touch), and a panel:
+  Rotate Left / Right / Flip, Straighten slider −10…+10° in 0.5° steps, Crop shape chips Free / 4:3 / Square / Wide
+  16:9 (a shape takes the largest crop of that shape around the current crop's centre and keeps it while dragging),
+  Reset, Remove photo. "Crop & rotate" on a saved photo opens the **kept original with the last edit**.
+- The chosen/pasted file goes into the form's `image` file field (DataTransfer); on submit, if anything changed,
+  `image_edit` = `{"rot": 0-3, "flip": bool, "angle": deg, "crop": [x, y, w, h]}` (fractions).
+- Edit order (browser canvas and server identical): quarter turns clockwise, mirror left-right, straighten about the
+  centre zoomed by `max((w·cos+h·sin)/w, (w·sin+h·cos)/h)` so no empty corners show (same frame size), crop.
+- Server (`apply_image`): a new file **with** `image_edit` → original stored (long side ≤ 2400 px, JPEG q88) as
+  `image_original`, the edited result (≤ 1600 px) as `image`, the edit JSON in `image_edit`; old files deleted. A new
+  file **without** it (no JavaScript) → as before, `image_original`/`image_edit` cleared. **No** new file but an edit →
+  rendered from `image_original` (or, for a photo from before v1.16, from `image` itself, which becomes the original).
+  Remove photo deletes both files. Not an image → 400 "That file doesn't look like an image." Copies (variations,
+  share links, "New recipe from this version") copy only the finished photo.
+
 ### 6.6 Recipe deletion
 
-Deletes the image file; copies the title into its CookLogs (so the calendar keeps the name); meal-plan entries
+Deletes the image file and the kept original; copies the title into its CookLogs (so the calendar keeps the name); meal-plan entries
 cascade; cookbook links cascade.
 
 ### 6.6a Meals (`app/meals.py`)
@@ -809,7 +838,7 @@ session. Errors render `error.html` with code and friendly text.
 | GET `/recipes/{id}/history?v=N&show=change|since|clean` | History page (default: the version before the current one) |
 | POST `/recipes/{id}/history/{n}` (`action=rollback|copy`, `title`) | roll back to version n, or create a new recipe from it |
 | GET `/levain?target=45&s=1&w=3&f=5&h=100` | stand-alone levain calculator (works without JS, live with JS) |
-| GET/POST `/recipes/{id}/edit` | edit; image upload / remove / keep |
+| GET/POST `/recipes/{id}/edit` | edit; image upload / paste / crop+rotate (`image_edit`) / remove / keep |
 | POST `/recipes/{id}/delete`, `/favorite`, `/cookbooks`, `/shopping`, `/cooked`, `/plan` | actions from the detail page |
 | GET `/import?tab=photo|url` | import page |
 | POST `/import/url`, `/import/photo` | return the pre-filled recipe form (not saved yet) |
@@ -911,8 +940,8 @@ then the "book design layer", then e-paper/tablet overrides that must win over i
   `base.html` puts `class="mode-{{ mode }}"` on `<body>`. All mode styling is CSS scoped under
   `.mode-tablet` / `.mode-epaper`; templates differ only where noted.
 - Build line: the same footer shows, right-aligned (below on phones), which build is running as a quiet colophon in
-  small italic serif, muted: "Cookbook 1.15 · Build 43 · 3f9c2ab · 1 Dec 2026" (`APP_VERSION` in `config.py`, CI run
-  number, short commit, build date; hover shows the full UTC time and commit). Without build args: "Cookbook 1.15 ·
+  small italic serif, muted: "Cookbook 1.16 · Build 43 · 3f9c2ab · 1 Dec 2026" (`APP_VERSION` in `config.py`, CI run
+  number, short commit, build date; hover shows the full UTC time and commit). Without build args: "Cookbook 1.16 ·
   local build". E-paper: upright, full black. Not shown in cook mode or when signed out.
 - Switching: a small footer on every signed-in page ("Display: Standard · Tablet · E-paper") and a card picker
   in Settings → "Display mode for this device".
@@ -1177,6 +1206,14 @@ OCI labels (links the package to the repo), using `GITHUB_TOKEN` with `packages:
     alone; "Put in planner" writes 3 entries (servings 2 / 5 / leftovers for Oma) and the shopping list adds the stew
     once (1500 g beef). No API key: a clear message. Another person's sheet and guest book stay separate. Starting a
     v1.14 database adds `meal_plan.leftovers` (SQLite and Postgres 16).
+32. Photo paste and edit (v1.16, `photo-paste/test_photo_edit.py` in the project files): quarter turn, flip, crop and
+    a 10° straighten (no empty corners) give the expected pixels; a pasted 800×600 picture cropped to the right half
+    saves a 400×600 photo and keeps the 800×600 original; cropping again later works from the original and deletes
+    the old photo; saving without touching keeps all; a plain upload clears the original; a pre-v1.16 photo becomes
+    the original when edited; Remove photo and deleting the recipe delete both files; a non-image → 400. In the
+    browser (Playwright): paste on the page opens the editor, rotate + −3° + square + dragged handles → the saved
+    photo matches the crop on screen pixel for pixel; reopening shows the original with the last crop; on a phone
+    the Paste button reads the clipboard. Starting a v1.15 database adds the two columns (SQLite and Postgres 16).
 
 ---
 
