@@ -567,3 +567,293 @@ document.addEventListener("change", (e) => {
   const f = e.target.closest("form.pickwhen");
   if (f && !f.closest(".drawer")) f.submit();
 });
+
+// Photo in the recipe form (v1.16): paste from the clipboard, drop or choose a picture, then rotate, flip, straighten
+// and crop it. The edit goes to the server as JSON in image_edit and is applied there (photos.py) in the same order:
+// quarter turns clockwise, mirror, straighten (zoomed to cover the frame), crop as fractions of the result.
+(function () {
+  const fs = document.querySelector("[data-photo]");
+  if (!fs) return;
+  const q = (s) => fs.querySelector(s), qa = (s) => [...fs.querySelectorAll(s)];
+  const form = fs.closest("form");
+  const input = q("[data-photo-file]"), editField = q("[data-photo-edit]");
+  const removeBox = q("[data-photo-remove] input");
+  const existingField = form.querySelector('input[name="image_existing"]');
+  const zone = q("[data-photo-zone]"), note = q("[data-photo-note]"), hint = q("[data-photo-hint]");
+  const have = q("[data-photo-have]"), haveImg = q("[data-photo-have-img]");
+  const editor = q("[data-photo-editor]"), statusEl = q("[data-photo-status]");
+  const stage = q("[data-photo-stage]"), canvas = q("[data-photo-canvas]"), cropEl = q("[data-photo-crop]");
+  const angleIn = q("[data-photo-angle]"), angleOut = q("[data-photo-angle-out]");
+  const ctx = canvas.getContext("2d");
+  const coarse = window.matchMedia("(pointer: coarse)").matches;
+  const identity = () => ({ rot: 0, flip: false, angle: 0, crop: [0, 0, 1, 1] });
+
+  let img = null;          // the original picture being edited
+  let edit = identity();
+  let shape = null;        // locked crop aspect (width / height) or null for free
+  let dirty = false;       // send image_edit on save
+  let removed = false;
+  let L = { cw: 0, ch: 0, bw: 0, bh: 0 }; // canvas size in CSS px and picture size after quarter turns
+
+  fs.classList.add("js-on");
+  q(".ph-js").hidden = false;
+  if (coarse) {
+    zone.contentEditable = "true"; // a long-press here offers "Paste" on phones without clipboard access
+    [...zone.children].forEach((c) => (c.contentEditable = "false"));
+    zone.addEventListener("beforeinput", (e) => e.preventDefault());
+  }
+
+  function show(which) {
+    const empty = which === "empty";
+    zone.hidden = !empty; note.hidden = !empty;
+    have.hidden = which !== "have";
+    editor.hidden = which !== "editor";
+    if (which === "editor") requestAnimationFrame(layout);
+  }
+  function say(msg) { hint.textContent = msg; hint.hidden = !msg; }
+
+  const cover = (w, h, deg) => {
+    const a = Math.abs(deg) * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
+    return Math.max((w * c + h * s) / w, (w * s + h * c) / h);
+  };
+
+  function layout() {
+    if (!img || editor.hidden) return;
+    const iw = img.naturalWidth, ih = img.naturalHeight;
+    const odd = edit.rot % 2 === 1;
+    L.bw = odd ? ih : iw; L.bh = odd ? iw : ih;
+    const box = stage.parentElement.getBoundingClientRect();
+    const narrow = window.innerWidth < 760;
+    const maxW = Math.max(200, narrow ? box.width : Math.min(600, box.width - 260));
+    const maxH = narrow ? Math.max(300, Math.min(520, window.innerHeight * 0.6)) : 480;
+    const d = Math.min(maxW / L.bw, maxH / L.bh);
+    L.cw = Math.round(L.bw * d); L.ch = Math.round(L.bh * d); L.d = d;
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.round(L.cw * dpr); canvas.height = Math.round(L.ch * dpr);
+    canvas.style.width = L.cw + "px"; canvas.style.height = L.ch + "px";
+    stage.style.width = L.cw + "px"; stage.style.height = L.ch + "px";
+    draw();
+  }
+
+  function draw() {
+    const dpr = window.devicePixelRatio || 1;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, L.cw, L.ch);
+    ctx.save();
+    ctx.translate(L.cw / 2, L.ch / 2);
+    ctx.rotate(edit.angle * Math.PI / 180);
+    const s = cover(L.bw, L.bh, edit.angle) * L.d;
+    ctx.scale(s, s);
+    if (edit.flip) ctx.scale(-1, 1);
+    ctx.rotate(edit.rot * Math.PI / 2);
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(img, -img.naturalWidth / 2, -img.naturalHeight / 2);
+    ctx.restore();
+    const [x, y, w, h] = edit.crop;
+    Object.assign(cropEl.style, { left: x * L.cw + "px", top: y * L.ch + "px", width: w * L.cw + "px", height: h * L.ch + "px" });
+    angleIn.value = edit.angle;
+    angleOut.textContent = (edit.angle > 0 ? "+" : edit.angle < 0 ? "−" : "") + Math.abs(edit.angle) + "°";
+    qa("[data-shape]").forEach((b) => b.classList.toggle("on", b.dataset.shape === (shape ? String(shape.key) : "free")));
+  }
+
+  // Largest crop of aspect a (in picture pixels) around the current crop's centre.
+  function fitShape(a) {
+    const [x, y, w, h] = edit.crop;
+    const cx = (x + w / 2) * L.bw, cy = (y + h / 2) * L.bh;
+    let cw = L.bw, chh = cw / a;
+    if (chh > L.bh) { chh = L.bh; cw = chh * a; }
+    const left = Math.min(Math.max(cx - cw / 2, 0), L.bw - cw), top = Math.min(Math.max(cy - chh / 2, 0), L.bh - chh);
+    edit.crop = [left / L.bw, top / L.bh, cw / L.bw, chh / L.bh];
+  }
+
+  function loadSrc(url, done) {
+    const im = new Image();
+    im.onload = () => { img = im; done && done(); };
+    im.onerror = () => say("That picture couldn't be opened. Try another one.");
+    im.src = url;
+  }
+
+  function takeFile(file, label) {
+    if (!file || !/^image\//.test(file.type)) { say("That isn't a picture. Copy or choose an image file."); return; }
+    if (input.files[0] !== file) {
+      try {
+        const dt = new DataTransfer();
+        dt.items.add(file);
+        input.files = dt.files;
+      } catch (e) {
+        say("This browser can't take pasted pictures here. Use “choose a file” instead.");
+        return;
+      }
+    }
+    say("");
+    removed = false;
+    if (removeBox) removeBox.checked = false;
+    const url = URL.createObjectURL(file);
+    loadSrc(url, () => {
+      edit = identity(); shape = null; dirty = true;
+      statusEl.innerHTML = "";
+      const b = document.createElement("b"); b.textContent = label;
+      statusEl.append(b, ` · ${img.naturalWidth} × ${img.naturalHeight} px`);
+      show("editor");
+    });
+  }
+
+  // Start: the saved photo (with its last edit), or the empty paste box.
+  if (fs.dataset.current) {
+    haveImg.src = fs.dataset.current;
+    show("have");
+  } else show("empty");
+
+  q("[data-photo-open]").addEventListener("click", () => {
+    loadSrc(fs.dataset.src, () => {
+      edit = identity(); shape = null;
+      try { if (fs.dataset.edit) Object.assign(edit, JSON.parse(fs.dataset.edit)); } catch (e) { /* start fresh */ }
+      dirty = false;
+      statusEl.innerHTML = "<b>Current photo</b>" + (fs.dataset.edit ? " · showing the original with your last crop" : "");
+      show("editor");
+    });
+  });
+
+  // Paste anywhere on the page. Text pasted into a text field stays text.
+  document.addEventListener("paste", (e) => {
+    const cd = e.clipboardData;
+    if (!cd) return;
+    const file = [...cd.files].find((f) => /^image\//.test(f.type)) ||
+      [...cd.items].filter((i) => i.kind === "file" && /^image\//.test(i.type)).map((i) => i.getAsFile()).find(Boolean);
+    const t = e.target;
+    const inZone = zone.contains(t);
+    const textField = !inZone && t.closest && t.closest("input, textarea, [contenteditable=true]");
+    if (!file) {
+      if (inZone) { e.preventDefault(); say("There's no picture on the clipboard. Copy a photo first."); }
+      return;
+    }
+    if (textField && cd.types.includes("text/plain")) return;
+    e.preventDefault();
+    takeFile(file, "Pasted from clipboard");
+  });
+
+  // Phones: read the clipboard on a tap, where the browser allows it.
+  q("[data-photo-paste]").addEventListener("click", async () => {
+    if (!navigator.clipboard || !navigator.clipboard.read) {
+      say("This browser doesn't let the page read the clipboard. Long-press inside this box and choose Paste.");
+      zone.focus();
+      return;
+    }
+    try {
+      for (const item of await navigator.clipboard.read()) {
+        const type = item.types.find((t) => /^image\//.test(t));
+        if (type) {
+          const blob = await item.getType(type);
+          takeFile(new File([blob], "pasted." + (type.split("/")[1] || "png"), { type }), "Pasted from clipboard");
+          return;
+        }
+      }
+      say("There's no picture on the clipboard. Copy a photo first.");
+    } catch (e) {
+      say("The clipboard couldn't be read. Long-press inside this box and choose Paste.");
+      zone.focus();
+    }
+  });
+
+  qa("[data-photo-choose]").forEach((b) => b.addEventListener("click", () => input.click()));
+  input.addEventListener("change", () => { if (input.files[0]) takeFile(input.files[0], "Chosen: " + input.files[0].name); });
+  const camera = Object.assign(document.createElement("input"), { type: "file", accept: "image/*", hidden: true });
+  camera.setAttribute("capture", "environment");
+  fs.appendChild(camera);
+  q("[data-photo-camera]").addEventListener("click", () => camera.click());
+  camera.addEventListener("change", () => { if (camera.files[0]) takeFile(camera.files[0], "New photo"); camera.value = ""; });
+
+  fs.addEventListener("dragover", (e) => { e.preventDefault(); zone.classList.add("over"); });
+  fs.addEventListener("dragleave", () => zone.classList.remove("over"));
+  fs.addEventListener("drop", (e) => {
+    e.preventDefault(); zone.classList.remove("over");
+    const f = [...(e.dataTransfer?.files || [])].find((x) => /^image\//.test(x.type));
+    if (f) takeFile(f, "Dropped: " + f.name); else say("That isn't a picture.");
+  });
+
+  qa("[data-photo-drop]").forEach((b) => b.addEventListener("click", () => {
+    input.value = ""; img = null; dirty = false; removed = true;
+    if (removeBox) removeBox.checked = true;
+    if (existingField) existingField.disabled = true;
+    show("empty");
+  }));
+
+  // Tools
+  qa("[data-photo-rot]").forEach((b) => b.addEventListener("click", () => {
+    edit.rot = (edit.rot + Number(b.dataset.photoRot) + 4) % 4;
+    edit.crop = [0, 0, 1, 1]; dirty = true;
+    layout();
+    if (shape) { fitShape(shape.a); draw(); }
+  }));
+  q("[data-photo-flip]").addEventListener("click", () => {
+    edit.flip = !edit.flip;
+    const [x, y, w, h] = edit.crop;
+    edit.crop = [1 - x - w, y, w, h]; dirty = true; draw();
+  });
+  angleIn.addEventListener("input", () => { edit.angle = Number(angleIn.value); dirty = true; draw(); });
+  qa("[data-shape]").forEach((b) => b.addEventListener("click", () => {
+    shape = b.dataset.shape === "free" ? null : { key: b.dataset.shape, a: Number(b.dataset.shape) };
+    if (shape) { fitShape(shape.a); dirty = true; }
+    draw();
+  }));
+  q("[data-photo-reset]").addEventListener("click", () => { edit = identity(); shape = null; dirty = true; layout(); });
+  window.addEventListener("resize", layout);
+
+  // Dragging the crop frame and its handles
+  let drag = null;
+  cropEl.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    const [x, y, w, h] = edit.crop;
+    drag = { h: e.target.dataset.h || "move", px: e.clientX, py: e.clientY,
+      l: x * L.cw, t: y * L.ch, r: (x + w) * L.cw, b: (y + h) * L.ch };
+    cropEl.setPointerCapture(e.pointerId);
+  });
+  cropEl.addEventListener("pointermove", (e) => {
+    if (!drag) return;
+    const dx = e.clientX - drag.px, dy = e.clientY - drag.py, W = L.cw, H = L.ch, M = 28;
+    let { l, t, r, b } = drag;
+    const h = drag.h;
+    if (h === "move") {
+      const w = r - l, hh = b - t;
+      l = Math.min(Math.max(l + dx, 0), W - w); t = Math.min(Math.max(t + dy, 0), H - hh);
+      r = l + w; b = t + hh;
+    } else if (!shape) {
+      if (h.includes("n")) t = Math.min(Math.max(t + dy, 0), b - M);
+      if (h.includes("s")) b = Math.max(Math.min(b + dy, H), t + M);
+      if (h.includes("w")) l = Math.min(Math.max(l + dx, 0), r - M);
+      if (h.includes("e")) r = Math.max(Math.min(r + dx, W), l + M);
+    } else {
+      const a = shape.a, cx = (l + r) / 2, cy = (t + b) / 2;
+      const clamp = (v, max) => Math.max(Math.min(v, max), Math.min(M, max));
+      if (h.length === 2) {
+        const ax = h.includes("w") ? r : l, ay = h.includes("n") ? b : t;
+        const room = Math.min(h.includes("w") ? ax : W - ax, (h.includes("n") ? ay : H - ay) * a);
+        const w = clamp(h.includes("w") ? r - (l + dx) : (r + dx) - l, room), hh = w / a;
+        l = h.includes("w") ? ax - w : ax; r = l + w;
+        t = h.includes("n") ? ay - hh : ay; b = t + hh;
+      } else if (h === "e" || h === "w") {
+        const room = Math.min(h === "w" ? r : W - l, 2 * Math.min(cy, H - cy) * a);
+        const w = clamp(h === "w" ? r - (l + dx) : (r + dx) - l, room), hh = w / a;
+        if (h === "w") l = r - w; else r = l + w;
+        t = cy - hh / 2; b = cy + hh / 2;
+      } else {
+        const room = Math.min(h === "n" ? b : H - t, 2 * Math.min(cx, W - cx) / a);
+        const hh = clamp(h === "n" ? b - (t + dy) : (b + dy) - t, room), w = hh * a;
+        if (h === "n") t = b - hh; else b = t + hh;
+        l = cx - w / 2; r = cx + w / 2;
+      }
+    }
+    edit.crop = [l / W, t / H, (r - l) / W, (b - t) / H];
+    dirty = true;
+    draw();
+  });
+  const end = () => (drag = null);
+  cropEl.addEventListener("pointerup", end);
+  cropEl.addEventListener("pointercancel", end);
+
+  form.addEventListener("submit", () => {
+    editField.value = !removed && img && dirty ? JSON.stringify({
+      rot: edit.rot, flip: edit.flip, angle: edit.angle, crop: edit.crop.map((v) => Math.round(v * 1e5) / 1e5),
+    }) : "";
+  });
+})();

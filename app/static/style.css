@@ -1546,3 +1546,65 @@ a.addmeal { margin-top: auto; color: var(--accent); font-size: .9rem; font-weigh
 .mode-epaper .fgrid .bar.own span { background: #fff; color: #000; box-shadow: inset 0 0 0 1.5px #000; }
 .mode-epaper .aibadge, .mode-epaper .aiplan .mini, .mode-epaper .aiplan .why, .mode-epaper .bday .hol, .mode-epaper .bday .ctl b { color: #000; }
 .page.wide { max-width: 1280px; }
+
+/* ---- Photo: paste, crop and rotate in the recipe form (v1.16) ---- */
+.photo.js-on > .preview, .photo.js-on > [data-photo-file], .photo.js-on > [data-photo-remove] { display: none; }
+.linkish { background: none; border: 0; padding: 0; font: inherit; color: var(--text); text-decoration: underline; cursor: pointer; }
+kbd { font: 500 .72rem var(--sans); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: .05rem .35rem; background: var(--surface); color: var(--text); }
+button.chip { cursor: pointer; }
+.touch-only { display: none; }
+@media (pointer: coarse) { .touch-only { display: inline; } .ph-btns.touch-only { display: flex; } .desk-only { display: none; } }
+.ph-zone { border: 1.5px dashed var(--muted); border-radius: 6px; padding: 2.2rem 1rem; text-align: center; background: var(--surface); outline: none; caret-color: transparent; }
+.ph-zone:focus-visible, .ph-zone.over { border-color: var(--accent); background: var(--accent-soft); }
+.ph-ico { font-size: 1.6rem; color: var(--accent); line-height: 1; }
+.ph-big { font: 400 1.6rem var(--serif); margin: .4rem 0 .5rem; }
+.ph-sub { font: 400 .88rem var(--sans); color: var(--muted); }
+.ph-btns { gap: .5rem; justify-content: center; margin-top: .9rem; flex-wrap: wrap; }
+.ph-hint { font: 400 .82rem var(--sans); color: var(--accent); margin: .7rem 0 0; }
+.ph-note { margin: .7rem 0 0; }
+.ph-have { display: flex; gap: 1.2rem; align-items: flex-start; flex-wrap: wrap; }
+.ph-have img { max-width: 260px; max-height: 220px; border-radius: 4px; display: block; }
+.ph-have-acts { display: flex; flex-direction: column; gap: .7rem; align-items: flex-start; font: 400 .85rem var(--sans); }
+.ph-have-acts .muted, .ph-have-acts .linkish { font: inherit; }
+.ph-top { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; flex-wrap: wrap; margin: .2rem 0 .8rem; font: 400 .84rem var(--sans); color: var(--muted); }
+.ph-top b { color: var(--text); font-weight: 500; }
+.ph-ed { display: grid; grid-template-columns: minmax(0, 600px) minmax(220px, 1fr); gap: 1.6rem; align-items: start; }
+.ph-stage { position: relative; background: #1d1915; border-radius: 4px; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; display: flex; align-items: center; justify-content: center; }
+.ph-stage canvas { display: block; }
+.ph-crop { position: absolute; box-shadow: 0 0 0 4000px rgba(20, 16, 12, .62); outline: 1.5px solid #fff; cursor: move;
+  background:
+    linear-gradient(90deg, transparent calc(33.33% - .5px), rgba(255,255,255,.55) calc(33.33% - .5px) calc(33.33% + .5px), transparent 0, transparent calc(66.66% - .5px), rgba(255,255,255,.55) calc(66.66% - .5px) calc(66.66% + .5px), transparent 0),
+    linear-gradient(0deg, transparent calc(33.33% - .5px), rgba(255,255,255,.55) calc(33.33% - .5px) calc(33.33% + .5px), transparent 0, transparent calc(66.66% - .5px), rgba(255,255,255,.55) calc(66.66% - .5px) calc(66.66% + .5px), transparent 0); }
+.ph-crop i, .ph-crop u { position: absolute; display: block; }
+.ph-crop i { width: 26px; height: 26px; }
+.ph-crop i::after { content: ""; position: absolute; width: 18px; height: 18px; border: 3.5px solid #fff; }
+.ph-crop i[data-h=nw] { left: -6px; top: -6px; cursor: nwse-resize; } .ph-crop i[data-h=nw]::after { left: 3px; top: 3px; border-right: 0; border-bottom: 0; }
+.ph-crop i[data-h=ne] { right: -6px; top: -6px; cursor: nesw-resize; } .ph-crop i[data-h=ne]::after { right: 3px; top: 3px; border-left: 0; border-bottom: 0; }
+.ph-crop i[data-h=sw] { left: -6px; bottom: -6px; cursor: nesw-resize; } .ph-crop i[data-h=sw]::after { left: 3px; bottom: 3px; border-right: 0; border-top: 0; }
+.ph-crop i[data-h=se] { right: -6px; bottom: -6px; cursor: nwse-resize; } .ph-crop i[data-h=se]::after { right: 3px; bottom: 3px; border-left: 0; border-top: 0; }
+.ph-crop u::after { content: ""; position: absolute; background: #fff; border-radius: 2px; }
+.ph-crop u[data-h=n], .ph-crop u[data-h=s] { left: calc(50% - 18px); width: 36px; height: 20px; cursor: ns-resize; }
+.ph-crop u[data-h=n] { top: -10px; } .ph-crop u[data-h=s] { bottom: -10px; }
+.ph-crop u[data-h=n]::after, .ph-crop u[data-h=s]::after { left: 7px; right: 7px; top: 8px; height: 3.5px; }
+.ph-crop u[data-h=w], .ph-crop u[data-h=e] { top: calc(50% - 18px); height: 36px; width: 20px; cursor: ew-resize; }
+.ph-crop u[data-h=w] { left: -10px; } .ph-crop u[data-h=e] { right: -10px; }
+.ph-crop u[data-h=w]::after, .ph-crop u[data-h=e]::after { top: 7px; bottom: 7px; left: 8px; width: 3.5px; }
+.ph-panel { display: flex; flex-direction: column; gap: 1.15rem; }
+.ph-k { font: 600 .66rem var(--sans); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+.ph-row { display: flex; gap: .4rem; flex-wrap: wrap; margin-top: .45rem; }
+.ph-row .btn b { font-weight: 400; }
+.ph-ruler { width: 100%; margin: .5rem 0 0; accent-color: var(--accent); }
+.ph-deg { display: flex; justify-content: space-between; font: 400 .8rem var(--sans); color: var(--muted); margin-top: .2rem; }
+.ph-deg b { color: var(--text); }
+.ph-foot { display: flex; gap: 1.2rem; font: 400 .85rem var(--sans); border-top: 1px solid var(--line); padding-top: .9rem; }
+.ph-help { margin: 0; line-height: 1.4; }
+@media (max-width: 760px) {
+  .ph-ed { grid-template-columns: 1fr; gap: 1rem; }
+  .ph-stage { justify-self: center; }
+  .ph-panel { gap: .9rem; }
+  .ph-row .btn { flex: 1; justify-content: center; }
+  .ph-have img { max-width: 100%; }
+}
+.mode-epaper .ph-zone { border: 2px dashed #000; background: #fff; }
+.mode-epaper .ph-ico, .mode-epaper .ph-hint, .mode-epaper .ph-k, .mode-epaper .ph-deg, .mode-epaper .ph-top { color: #000; }
+.mode-epaper .ph-have img { filter: grayscale(1) contrast(1.2); }
