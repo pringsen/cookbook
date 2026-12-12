@@ -55,7 +55,7 @@ from desktop and phone browsers on the home network.
 | Claude connector (MCP) | A remote MCP server at `/mcp` (streamable HTTP) so the household can use the cookbook from Claude (claude.ai web, desktop and phone apps, Claude Code) as a custom connector. Sign-in is OAuth 2.1 against the cookbook's own accounts: Claude registers itself, the person signs in and presses **Allow** (with an "Allow changes" switch for read-only access). Fallback: personal access tokens from Settings (`Authorization: Bearer cbk_…` or `?token=cbk_…`). 24 tools: overview, search, full recipes (scaled), history, cooking log, meal plan, shopping list, guest book (read / update profiles); create / update recipes and meals, precise line edits, restore versions, cookbooks, log cooked, plan / move / remove meals, shopping list add / from recipe / from plan / tick / remove. Recipe changes go through the same path as the edit form, so the earlier version is kept in History (source *Claude connector*, by the signed-in person). Recipes can't be deleted through it. Settings › Claude connector shows the URL, connected apps and tokens (disconnect any). |
 | Sharing a recipe | "Share" on a recipe or meal makes a link (`/s/<token>`). Anyone with an account who opens it (after signing in) sees the recipe read-only with "<name> shared this recipe with you" and **Save to my cookbook**, which puts an independent copy in their own cookbook (a meal brings copies of its dishes; the photo is copied). The copy shows "From <name>'s cookbook". The owner can stop sharing; the link then 404s and saved copies stay. |
 | Settings | Anthropic API key and model (admin only; env vars override), people, password, JSON export. |
-| Backup | `/export.json` download of all recipes, cookbooks and calendar entries; dataset snapshots on TrueNAS. |
+| Backup and restore | Admin: one .zip with every table and every photo; "Back up now", nightly backups (time and how many to keep), download, delete, restore from a kept backup or an uploaded file, with a safety backup first (6.11). Everyone: `/export.json` of their own recipes. |
 
 ---
 
@@ -125,6 +125,7 @@ cookbook/
     ├── guests.py              # guest book, food profiles, matching + warnings, year view (6.6e)
     ├── autoplan.py            # AI meal plan for the next 5 days, public holidays, rule checks (6.6f)
     ├── photos.py              # photo editor: rotate / flip / straighten / crop applied with Pillow (6.6g)
+    ├── backup.py              # full backup / restore .zip, nightly scheduler thread (6.11)
     ├── actions.py             # changes shared by web and MCP: shopping merge, recipe_change() versioning
     ├── oauth.py               # OAuth 2.1 server for the Claude connector + bearer token check (6.8)
     ├── google.py              # Sign in with Google (OpenID Connect client) (6.9)
@@ -134,7 +135,7 @@ cookbook/
     ├── routes/                # the pages, one APIRouter per area, included in the order of ROUTERS:
     │                          #   auth, home, recipes, pantry, sharing, serve_with, kitchen_review,
     │                          #   recipe_history, imports, cookbooks, calendar, guest_book, planner,
-    │                          #   planner_ai, shopping, settings, display
+    │                          #   planner_ai, shopping, settings, backup (6.11), display
     ├── static/  style.css, app.js, icon.svg,
     │            fonts/ (Newsreader + Inter woff2, OFL licences)
     └── templates/
@@ -153,7 +154,8 @@ cookbook/
         guests.html (guest book A–Z), guest.html (one person: Meals / Year, At the table card),
         planner_pick.html ("Who's coming?" picker, also served bare with ?partial=1 for the drawer),
         planner_ai.html (AI meal plan: "Plan the next 5 days" sheet),
-        _guest.html (macros: warning note, profile pill, 12-month year view), _bare.html (layout without chrome)
+        _guest.html (macros: warning note, profile pill, 12-month year view), _bare.html (layout without chrome),
+        restore.html (restore confirm: backup vs now counts, type RESTORE)
 ```
 
 ---
@@ -162,7 +164,9 @@ cookbook/
 
 | Env var | Default | Meaning |
 |---|---|---|
-| `DATA_DIR` | `/data` | Persistent folder. Contains `uploads/` (recipe photos) and `.secret_key`. |
+| `DATA_DIR` | `/data` | Persistent folder. Contains `uploads/` (recipe photos), `backups/` and `.secret_key`. |
+| `BACKUP_DIR` | `$DATA_DIR/backups` | Where backups are written and listed (6.11). Point it at another dataset to keep backups apart from the data. |
+| `BACKUP_SCHEDULER` | `true` | `false` turns the nightly backup thread off (tests, or a second app container on the same database). |
 | `DATABASE_URL` | `sqlite:///$DATA_DIR/cookbook.db` | e.g. `postgresql+psycopg://cookbook:PASS@db:5432/cookbook` |
 | `ANTHROPIC_API_KEY` | empty | If set, overrides the key saved in Settings. |
 | `AI_MODEL` | empty → `claude-opus-5-5` | If set, overrides the model saved in Settings. |
@@ -739,6 +743,40 @@ scopes and any refresh token on the user. A future shopping-list sync with Googl
   `shared_from_id`). `copy_recipe` copies content fields, tags, source URL, kind, bread spec, serve time and the photo
   (new file); not rating, favourite, cookbooks, history, pairings, reviews or twists. Meals copy their dishes too.
 
+### 6.11 Backup and restore (`app/backup.py`, `app/routes/backup.py`, v1.17)
+
+- **Format.** One zip named `cookbook-backup-YYYYMMDD-HHMMSS-<kind>.zip` (kind: `manual`, `nightly`,
+  `before-restore`, `uploaded`): `manifest.json` (`format: "cookbook-backup"`, `format_version: 1`, `app_version`,
+  `build`, `created_at` local ISO, `kind`, `by` username, `database` dialect, `tables` {name: rows}, `photos`,
+  `photo_bytes`), `db/<table>.json` (list of row dicts; date/datetime as ISO text) for **every table in
+  `Base.metadata.sorted_tables`** (so new tables are included without a list), and `uploads/<file>` for every file
+  in `UPLOAD_DIR` (stored, not deflated). Rows are read in one transaction. Written to a `.tmp-*` file in
+  `BACKUP_DIR`, then renamed. Works the same on SQLite and Postgres, so it also moves an install between them.
+- **Restore** (admin, from a kept backup): check the manifest (unknown format / newer `format_version` / no users →
+  refused with a clear message, nothing changed) and the member names (only `manifest.json`, `db/<name>.json`,
+  `uploads/<name>` with `[A-Za-z0-9._-]` names); make a `before-restore` backup; then in one transaction delete
+  all tables (reverse dependency order) and insert the backup's rows (dependency order, 500 per batch, values cast
+  by the current column type). Columns missing in the backup get their defaults; columns and tables this version
+  doesn't have are skipped. Self-references (`recipes.variation_of_id`) are inserted as NULL and set afterwards,
+  keeping `updated_at`. On Postgres every serial sequence is moved past the highest id. Then the uploads folder is
+  made to match (files not in the backup deleted, the backup's written). The session is cleared and the admin sees
+  the login page with "The backup was restored. Sign in again…" naming the safety backup.
+- **Upload**: an uploaded file is copied into `BACKUP_DIR` as `…-uploaded.zip` (named by its manifest date; the same
+  file twice is kept once), checked, then the restore confirm page opens. Invalid files are deleted again.
+- **Confirm page** (`/settings/backups/<name>/restore`): date, kind, who, app version; a table "In the backup / Now"
+  for recipes, people, calendar entries, planned meals, shopping items, saved versions, photos; what happens; the
+  person types `RESTORE` (case-insensitive) and presses "Replace everything with this backup".
+- **Nightly**: settings `backup_nightly` (on/off, default on), `backup_hour` (0-23, default 3, container `TZ`),
+  `backup_keep` (1-365, default 14). A daemon thread (started in the FastAPI lifespan) checks every 5 minutes; a
+  nightly backup is due once the hour has come and no `-nightly.zip` has today's date. Afterwards only the newest
+  `backup_keep` nightly backups are kept; others stay until deleted. Nothing runs before the first account exists.
+  Errors are logged and retried next round. One backup or restore at a time (lock).
+- **Settings → Backup and restore** (admin only): explanation incl. `BACKUP_DIR`; "Back up now"; nightly form; list
+  of backups (date, kind, by, size, counts, app version; Download, Restore…, delete behind a confirm); "Restore from
+  a backup file" upload. Non-admins see only "Export your recipes" (`/export.json`).
+- Backups contain password hashes, the Anthropic key, Google refresh tokens and connector grants: only admins can
+  list, download or restore them, and names are matched against the pattern (no paths).
+
 ## 7. Spec: AI integration (`app/ai.py`)
 
 - Key and model: env var wins, else Settings table, else model `claude-opus-5-5`.
@@ -855,7 +893,8 @@ session. Errors render `error.html` with code and friendly text.
 | GET/POST `/planner/ai` | AI meal plan sheet (6.6f) |
 | GET `/shopping`, `/shopping.txt`; POST `/shopping/add`, `/{id}/toggle` (JSON if `x-requested-with: fetch`), `/{id}/delete`, `/shopping/clear` (`what=all` clears everything, else checked only) | shopping list |
 | GET `/settings`; POST `/settings/ai` (admin), `/settings/password`, `/settings/users/new` (admin), `/settings/users/{id}/delete` (admin, not self) | settings |
-| GET `/export.json` | download JSON backup |
+| GET `/export.json` | download your recipes as JSON |
+| POST `/settings/backups/new`, `/settings/backups/nightly` (`enabled`, `hour`, `keep`), `/settings/backups/upload` (`file`), `/settings/backups/{name}/delete`; GET `/settings/backups/{name}/download`; GET/POST `/settings/backups/{name}/restore` (`confirm=RESTORE`) | backup and restore (admin, 6.11) |
 | POST `/settings/tokens/new` (`name`, `write`), `/settings/tokens/{grant}/revoke` | personal access tokens / disconnect an app (own only) |
 | POST `/mcp`; GET/DELETE `/mcp` → 405 | Claude connector (6.8) |
 | GET `/.well-known/oauth-protected-resource[/mcp]`, `/.well-known/oauth-authorization-server[/mcp]`; POST `/oauth/register`; GET/POST `/oauth/authorize`; POST `/oauth/token`, `/oauth/revoke` | OAuth for the connector (6.8) |
@@ -945,8 +984,8 @@ then the "book design layer", then e-paper/tablet overrides that must win over i
   `base.html` puts `class="mode-{{ mode }}"` on `<body>`. All mode styling is CSS scoped under
   `.mode-tablet` / `.mode-epaper`; templates differ only where noted.
 - Build line: the same footer shows, right-aligned (below on phones), which build is running as a quiet colophon in
-  small italic serif, muted: "Cookbook 1.16 · Build 43 · 3f9c2ab · 1 Dec 2026" (`APP_VERSION` in `config.py`, CI run
-  number, short commit, build date; hover shows the full UTC time and commit). Without build args: "Cookbook 1.16 ·
+  small italic serif, muted: "Cookbook 1.17 · Build 43 · 3f9c2ab · 1 Dec 2026" (`APP_VERSION` in `config.py`, CI run
+  number, short commit, build date; hover shows the full UTC time and commit). Without build args: "Cookbook 1.17 ·
   local build". E-paper: upright, full black. Not shown in cook mode or when signed out.
 - Switching: a small footer on every signed-in page ("Display: Standard · Tablet · E-paper") and a card picker
   in Settings → "Display mode for this device".
@@ -1057,7 +1096,8 @@ with `pull_policy: always` (built by GitHub Actions, see CI below), env `PUID: "
 4. Open `http://<NAS-IP>:8080`, create the admin account, add the Anthropic key in Settings.
 5. Update: wait for the green Actions build, then Stop/Start the app (pulls `latest`). Roll back by pinning a
    `sha-<commit>` tag. Data stays in `data` and `postgres`.
-6. Backup: periodic recursive snapshots of `tank/apps/cookbook` + JSON export.
+6. Backup: nightly backups in `data/backups` (Settings → Backup and restore) + periodic recursive snapshots of
+   `tank/apps/cookbook`; download a backup now and then to keep a copy off the NAS.
 7. Without GitHub: copy the code to `tank/apps/cookbook/src`, `sudo docker build -t cookbook:local …/src`, install
    with `truenas-app-local.yaml`.
 
@@ -1219,6 +1259,15 @@ OCI labels (links the package to the repo), using `GITHUB_TOKEN` with `packages:
     browser (Playwright): paste on the page opens the editor, rotate + −3° + square + dragged handles → the saved
     photo matches the crop on screen pixel for pixel; reopening shows the original with the last crop; on a phone
     the Paste button reads the clipboard. Starting a v1.15 database adds the two columns (SQLite and Postgres 16).
+33. Backup and restore (v1.17, `tests/test_backup.py`): a non-admin can't back up (403) and sees only the export; a
+    backup has every table and both photos; after renaming a recipe, deleting a person, emptying the list and
+    swapping photos, restoring (typed RESTORE; anything else changes nothing) gives every row back unchanged
+    (also a variation whose original has a higher id, and `updated_at`) and exactly the backed-up photos; new rows
+    get fresh ids; a before-restore backup with the changed state exists. Uploading a downloaded backup opens the
+    confirm page and twice keeps one copy; not a zip / no manifest / newer format / a `../` member are refused and
+    leave no temp files. An older backup (missing columns, an unknown table) restores with defaults and reports the
+    skipped table. Nightly: due from the set hour, once a day, off when disabled; three nights with keep 2 leave the
+    two newest nightly backups and all others. Passes on SQLite and Postgres 16.
 
 ---
 
