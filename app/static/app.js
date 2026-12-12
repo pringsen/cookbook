@@ -5,6 +5,10 @@
   // Print button
   document.querySelectorAll("[data-print]").forEach((b) => b.addEventListener("click", () => window.print()));
 
+  // Tick off ingredients on a public recipe card (only on this screen, nothing is saved)
+  document.querySelectorAll("[data-tick] li:not(.inghead)").forEach((li) =>
+    li.addEventListener("click", () => li.classList.toggle("done")));
+
   // Copy a share link
   document.querySelectorAll("[data-copy]").forEach((b) =>
     b.addEventListener("click", async () => {

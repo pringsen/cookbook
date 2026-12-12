@@ -1,20 +1,49 @@
+    {% set sh = r.share %}
+    {% set public = sh and sh.public %}
+    {% set what = 'meal and its dishes' if r.kind == 'meal' else 'recipe' %}
     <details class="panel" id="share"{{ ' open' if share_url }}>
-      <summary>Share{% if share_url %} · link is on{% endif %}</summary>
+      <summary>Share{% if share_url %} · {{ 'public link is on' if public else 'link is on' }}{% endif %}</summary>
+      <form method="post" action="/recipes/{{ r.id }}/share" class="sharepanel">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="action" value="{{ 'settings' if share_url else 'create' }}">
+        <p class="k">Who can open the link</p>
+        <div class="sharewho">
+          <label><input type="radio" name="who" value="accounts"{{ ' checked' if not public }}>
+            <span><b>People with an account here</b>They sign in, read the {{ what }} and can save their own copy.</span></label>
+          <label><input type="radio" name="who" value="anyone"{{ ' checked' if public }}>
+            <span><b>Anyone with the link</b>No sign-in. They can read and print the {{ what }}. Search engines are asked not to list it.</span></label>
+        </div>
+        {% if share_url %}
+        <div class="sharelink">
+          <input readonly value="{{ share_url }}" aria-label="Share link" onfocus="this.select()">
+          <button class="btn small" type="button" data-copy="{{ share_url }}">Copy link</button>
+          <a class="btn small" href="{{ share_url }}" target="_blank" rel="noopener">Open as a visitor</a>
+        </div>
+        {% endif %}
+        <div class="shareopts">
+          <label title="Only for “Anyone with the link”"><input type="checkbox" name="show_photo" value="1"{{ ' checked' if not sh or sh.show_photo }}> Show the photo</label>
+          <label title="Only for “Anyone with the link”"><input type="checkbox" name="show_notes" value="1"{{ ' checked' if sh and sh.show_notes }}> Show my notes</label>
+          <label>Link works
+            <select name="expires">
+              {% if sh and sh.expires_at %}<option value="keep" selected>until {{ sh.expires_at.strftime('%-d %b %Y') }}</option>{% endif %}
+              <option value="">until I stop it</option>
+              <option value="7">for 7 days</option>
+              <option value="30">for 30 days</option>
+            </select>
+          </label>
+        </div>
+        {% if share_url %}
+        <p class="sharehint">{% if public %}Opened {{ sh.views }} time{{ 's' if sh.views != 1 }} since {{ sh.created_at.strftime('%-d %b') }}{% if sh.last_view_at %}, last on {{ sh.last_view_at.strftime('%-d %b') }}{% endif %}. {% endif %}Your other recipes, the planner and the rest of your cookbook stay private.</p>
+        <button class="btn">Save</button>
+        {% else %}
+        <p class="sharehint">Your other recipes, the planner and the rest of your cookbook stay private.</p>
+        <button class="btn">Create share link</button>
+        {% endif %}
+      </form>
       {% if share_url %}
-      <p class="small muted">Anyone with an account in this cookbook app who gets this link can read the recipe{{ ' and its dishes' if r.kind == 'meal' }} and save a copy in their own cookbook. They can't change yours.</p>
-      <div class="sharelink">
-        <input readonly value="{{ share_url }}" aria-label="Share link" onfocus="this.select()">
-        <button class="btn small" type="button" data-copy="{{ share_url }}">Copy link</button>
-      </div>
       <form method="post" action="/recipes/{{ r.id }}/share" class="inline">
         <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="stop">
-        <button class="linkbtn">Stop sharing</button> <span class="small muted">(the link stops working; copies people saved stay theirs)</span>
-      </form>
-      {% else %}
-      <p class="small muted">Make a link to send to someone who also uses this cookbook app. They can read the recipe{{ ' and its dishes' if r.kind == 'meal' }} and save their own copy. Your cookbook stays private.</p>
-      <form method="post" action="/recipes/{{ r.id }}/share">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <button class="btn">Create share link</button>
+        <button class="linkbtn">Stop sharing</button> <span class="small muted">(the link stops working at once; copies people saved stay theirs)</span>
       </form>
       {% endif %}
     </details>
