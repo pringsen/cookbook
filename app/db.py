@@ -1,5 +1,6 @@
 import json
 from datetime import date, datetime
+from pathlib import Path
 
 from sqlalchemy import (
     Boolean, Column, Date, DateTime, Float, ForeignKey, Integer, String, Table, Text,
@@ -19,6 +20,40 @@ if config.DATABASE_URL.startswith("sqlite"):
         dbapi_conn.execute("PRAGMA foreign_keys=ON")
 
 SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
+
+
+def split_guest_names(text: str | None) -> list[str]:
+    """"anna,  Tom, anna" -> ["anna", "Tom"]: trimmed, inner spaces collapsed, first spelling of each name kept."""
+    seen, out = set(), []
+    for p in (text or "").split(","):
+        p = " ".join(p.split())[:120]
+        if p and p.lower() not in seen:
+            seen.add(p.lower())
+            out.append(p)
+    return out
+
+
+class GuestNames:
+    """CookLog.guests / MealPlan.guests: who was (or will be) at the table, as "Anna, Tom". Assigning a string
+    replaces the people. They are stored one per row in served_guests (see ServedGuest); the old text column is
+    still written as guests_text so an older image (rolled back) shows the same people. Not a SQL column: comparing
+    it in a query raises, use .served.any(...) there."""
+
+    def __get__(self, obj, owner=None):
+        if obj is None:
+            return self
+        return ", ".join(s.name for s in obj.served)
+
+    def __set__(self, obj, value) -> None:
+        names = split_guest_names(value if isinstance(value, str) else ", ".join(value or []))
+        obj.served = [ServedGuest(position=i, name=n, name_key=n.lower()) for i, n in enumerate(names)]
+        obj.guests_text = ", ".join(names)[:500]
+
+    def _not_sql(self, *_):
+        raise TypeError("guests is not a column: filter with .served.any(ServedGuest.name_key == name.lower())")
+
+    __eq__ = __ne__ = __lt__ = __gt__ = _not_sql
+    __hash__ = object.__hash__
 
 
 class Base(DeclarativeBase):
@@ -251,7 +286,8 @@ class CookLog(Base):
     recipe_id: Mapped[int | None] = mapped_column(ForeignKey("recipes.id", ondelete="SET NULL"), nullable=True)
     title: Mapped[str] = mapped_column(String(300), default="")  # used when no recipe is linked
     cooked_on: Mapped[date] = mapped_column(Date, index=True)
-    guests: Mapped[str] = mapped_column(String(500), default="")  # "for whom"
+    guests = GuestNames()  # "for whom": "Anna, Tom", kept one per row in served_guests
+    guests_text: Mapped[str] = mapped_column("guests", String(500), default="")  # copy for older app versions
     notes: Mapped[str] = mapped_column(Text, default="")
     rating: Mapped[int | None] = mapped_column(Integer, nullable=True)
     user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
@@ -261,6 +297,8 @@ class CookLog(Base):
 
     recipe: Mapped[Recipe | None] = relationship(back_populates="logs")
     user: Mapped[User | None] = relationship(foreign_keys=[user_id])
+    served: Mapped[list["ServedGuest"]] = relationship(order_by="ServedGuest.position", lazy="selectin",
+                                                       cascade="all, delete-orphan")
 
     @property
     def label(self) -> str:
@@ -275,7 +313,8 @@ class MealPlan(Base):
     recipe_id: Mapped[int | None] = mapped_column(ForeignKey("recipes.id", ondelete="CASCADE"), nullable=True)
     note: Mapped[str] = mapped_column(String(300), default="")
     servings: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    guests: Mapped[str] = mapped_column(String(500), default="")  # "for whom", same format as CookLog.guests
+    guests = GuestNames()  # "for whom", same as CookLog.guests
+    guests_text: Mapped[str] = mapped_column("guests", String(500), default="")  # copy for older app versions
     cooked: Mapped[bool] = mapped_column(Boolean, default=False)
     # Eating a dish cooked on an earlier day (planned by the AI meal plan): nothing to cook or buy.
     leftovers: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -283,10 +322,27 @@ class MealPlan(Base):
     owner_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
 
     recipe: Mapped[Recipe | None] = relationship()
+    served: Mapped[list["ServedGuest"]] = relationship(order_by="ServedGuest.position", lazy="selectin",
+                                                       cascade="all, delete-orphan")
 
     @property
     def label(self) -> str:
         return self.recipe.title if self.recipe else (self.note or "Untitled")
+
+
+class ServedGuest(Base):
+    """One person at the table for a cooking-log entry or a planned meal (exactly one of the two is set).
+    Read and written through CookLog.guests / MealPlan.guests; filter in SQL with
+    CookLog.served.any(ServedGuest.name_key == name.lower())."""
+    __tablename__ = "served_guests"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    cook_log_id: Mapped[int | None] = mapped_column(ForeignKey("cook_logs.id", ondelete="CASCADE"), nullable=True,
+                                                    index=True)
+    meal_plan_id: Mapped[int | None] = mapped_column(ForeignKey("meal_plan.id", ondelete="CASCADE"), nullable=True,
+                                                     index=True)
+    position: Mapped[int] = mapped_column(Integer, default=0)
+    name: Mapped[str] = mapped_column(String(120))
+    name_key: Mapped[str] = mapped_column(String(120), index=True)  # lower-case name, for matching
 
 
 class Guest(Base):
@@ -375,7 +431,9 @@ class ApiToken(Base):
 
 OWNER_DDL = "INTEGER REFERENCES users(id) ON DELETE CASCADE"
 
-# Columns added after v1.0. create_all() does not alter existing tables, so add them by hand.
+# Columns added between v1.0 and v1.16, before migrations. create_all() does not alter existing tables, so they are
+# added by hand at every start (a no-op once there). Frozen: new schema changes go in an Alembic migration in
+# app/migrations/versions/ (see README, "Database changes").
 NEW_COLUMNS = {
     "users": {
         "google_sub": "VARCHAR(255)",
@@ -410,6 +468,10 @@ NEW_COLUMNS = {
 
 
 def init_db() -> None:
+    """Bring the database up to date at start-up: create missing tables, add the pre-Alembic columns, mark a
+    database from before migrations as the v1.16 baseline (0001), then run the migrations up to head."""
+    from alembic import command
+    from alembic.config import Config
     from sqlalchemy import inspect, text
     Base.metadata.create_all(engine)
     insp = inspect(engine)
@@ -424,6 +486,13 @@ def init_db() -> None:
         for table in OWNED_TABLES:
             conn.execute(text(f"CREATE INDEX IF NOT EXISTS ix_{table}_owner_id ON {table} (owner_id)"))
         migrate_to_multi_user(conn)
+    cfg = Config()
+    cfg.set_main_option("script_location", str(Path(__file__).parent / "migrations"))
+    with engine.begin() as conn:
+        cfg.attributes["connection"] = conn
+        if not insp.has_table("alembic_version"):
+            command.stamp(cfg, "0001")
+        command.upgrade(cfg, "head")
 
 
 def migrate_to_multi_user(conn) -> None:

@@ -278,7 +278,7 @@ def guest_table(request: Request, db, r: Recipe, lines: list[str]) -> dict | Non
     plan = None
     if want is None:
         plan = db.scalars(select(MealPlan).where(MealPlan.recipe_id == r.id, MealPlan.day >= date.today(),
-                                                 MealPlan.cooked.is_(False), MealPlan.guests != "")
+                                                 MealPlan.cooked.is_(False), MealPlan.served.any())
                           .order_by(MealPlan.day, MealPlan.id).limit(1)).first()
         want = plan.guests if plan else ""
     names = guests.split_names(want)

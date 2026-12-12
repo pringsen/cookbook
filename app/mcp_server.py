@@ -20,8 +20,8 @@ from . import bread, config, guests, kitchen, meals, oauth
 from . import ingredients as ing
 from .actions import add_recipe_to_shopping, add_to_shopping, recipe_change
 from .db import (
-    ROLES, CookLog, Cookbook, MealPart, MealPlan, OwnershipError, Recipe, RecipeVersion, SessionLocal, ShoppingItem,
-    User, bind_owner,
+    ROLES, CookLog, Cookbook, MealPart, MealPlan, OwnershipError, Recipe, RecipeVersion, ServedGuest, SessionLocal,
+    ShoppingItem, User, bind_owner,
 )
 
 log = logging.getLogger("cookbook.mcp")
@@ -431,7 +431,7 @@ def t_log(ctx: Ctx, a):
     if a.get("recipe_id"):
         stmt = stmt.where(CookLog.recipe_id == _int(a, "recipe_id"))
     if a.get("guest"):
-        stmt = stmt.where(func.lower(CookLog.guests).contains(str(a["guest"]).lower()))
+        stmt = stmt.where(CookLog.served.any(ServedGuest.name_key.contains(str(a["guest"]).strip().lower())))
     rows = ctx.db.scalars(stmt.limit(_int(a, "limit", 100, 1, 500))).all()
     return {"entries": [{"log_id": l.id, "date": l.cooked_on.isoformat(), "recipe_id": l.recipe_id,
                          "title": l.label, "guests": l.guests, "notes": l.notes, "rating": l.rating,
