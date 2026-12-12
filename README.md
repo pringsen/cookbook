@@ -129,7 +129,12 @@ cookbook/
     ├── oauth.py               # OAuth 2.1 server for the Claude connector + bearer token check (6.8)
     ├── google.py              # Sign in with Google (OpenID Connect client) (6.9)
     ├── mcp_server.py          # remote MCP server at /mcp: JSON-RPC, tool definitions (6.8)
-    ├── main.py                # FastAPI app, all routes, helpers
+    ├── main.py                # FastAPI app: startup, middleware, error pages, includes the routers
+    ├── web.py                 # helpers the pages share: templates, render, sign-in, CSRF forms, images, lookups
+    ├── routes/                # the pages, one APIRouter per area, included in the order of ROUTERS:
+    │                          #   auth, home, recipes, pantry, sharing, serve_with, kitchen_review,
+    │                          #   recipe_history, imports, cookbooks, calendar, guest_book, planner,
+    │                          #   planner_ai, shopping, settings, display
     ├── static/  style.css, app.js, icon.svg,
     │            fonts/ (Newsreader + Inter woff2, OFL licences)
     └── templates/
@@ -708,7 +713,7 @@ scopes and any refresh token on the user. A future shopping-list sync with Googl
 `google.TASKS_SCOPE` (`https://www.googleapis.com/auth/tasks`) from a "Connect Google Tasks" button and use
 `users.google_refresh_token`; sign-in itself never asks for more than `openid email profile`.
 
-### 6.10 Per-person cookbooks and sharing (`app/db.py`, `main.py`)
+### 6.10 Per-person cookbooks and sharing (`app/db.py`, `app/routes/sharing.py`)
 
 - **Scoping is enforced in the database layer, not per query.** `bind_owner(db, uid)` binds a session to a person
   (`current_user()` does it for every page, `mcp_server.call_tool` for the token's owner, `/kitchen` for the display
@@ -809,7 +814,7 @@ scopes and any refresh token on the user. A future shopping-list sync with Googl
 
 ---
 
-## 9. Spec: routes (`app/main.py`)
+## 9. Spec: routes (`app/routes/`)
 
 All pages except `/setup`, `/login`, `/healthz`, `/static`, `/media` require login; unauthenticated
 requests redirect to `/setup` if there are no users yet, else to `/login?next=<path>`. Every POST form
