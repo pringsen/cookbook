@@ -1609,6 +1609,18 @@ button.chip { cursor: pointer; }
 .mode-epaper .ph-ico, .mode-epaper .ph-hint, .mode-epaper .ph-k, .mode-epaper .ph-deg, .mode-epaper .ph-top { color: #000; }
 .mode-epaper .ph-have img { filter: grayscale(1) contrast(1.2); }
 
+/* ---------- backup and restore (v1.17) ---------- */
+.backup-nightly { margin: 1.25rem 0 .5rem; max-width: 34rem; }
+.backup-nightly input[type=number] { width: 5rem; }
+ul.backups li { display: block; }
+.backup-actions { display: flex; gap: .4rem; align-items: center; flex-wrap: wrap; margin-top: .4rem; }
+table.restore-compare { border-collapse: collapse; font-family: var(--sans); font-variant-numeric: tabular-nums; min-width: 20rem; }
+table.restore-compare th, table.restore-compare td { padding: .4rem .9rem .4rem 0; text-align: right; border-bottom: 1px solid var(--line); }
+table.restore-compare tbody th { text-align: left; font-weight: 500; font-family: var(--serif); }
+table.restore-compare thead th { font-size: .7rem; text-transform: uppercase; letter-spacing: .09em; color: var(--muted); font-weight: 500; }
+.backup-nightly .row > label { flex: 0 1 12rem; }
+label.restore-confirm { max-width: 20rem; }
+
 /* Bake log under a bread's method (v1.18) */
 .bakelog { border-top: 2px solid var(--text); padding-top: 1rem; margin-top: 3rem; }
 .bakelog .sechead { border: 0; padding: 0; margin-bottom: .2rem; display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }

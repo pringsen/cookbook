@@ -194,9 +194,59 @@
   </form>
 </section>
 
+{% if user.is_admin %}
+<section class="panel" id="backups">
+  <h2>Backup and restore</h2>
+  <p class="muted">A backup is one file with everything on this cookbook server: every person's recipes with their history, photos, cookbooks, calendar, meal plan, shopping list, guests and settings. Backups are kept in <code>{{ backup_dir }}</code>. Download one now and then and keep it somewhere else, like your computer or another NAS.</p>
+  <form method="post" action="/settings/backups/new" class="inline" data-busy="Making the backup…"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn primary">Back up now</button></form>
+
+  <form method="post" action="/settings/backups/nightly" class="stack backup-nightly">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label class="check"><input type="checkbox" name="enabled" value="1"{{ ' checked' if nightly.enabled }}> Back up every night</label>
+    <div class="row">
+      <label>Time <select name="hour">{% for h in range(24) %}<option value="{{ h }}"{{ ' selected' if h == nightly.hour }}>{{ '%02d:00' % h }}</option>{% endfor %}</select></label>
+      <label>Nightly backups to keep <input type="number" name="keep" min="1" max="365" value="{{ nightly.keep }}"></label>
+    </div>
+    <div><button class="btn small">Save</button></div>
+  </form>
+
+  {% if backups %}
+  <h3>Backups</h3>
+  <ul class="loglist backups">
+    {% for b in backups %}
+    <li>
+      <b>{{ b.created_at.strftime('%a %d %b %Y, %H:%M') if b.created_at else b.name }}</b>
+      <span class="muted">· {{ b.kind_label }}{% if b.by %} by {{ b.by }}{% endif %} · {{ b.size_label }}</span><br>
+      {% if b.error %}<span class="small muted">{{ b.error }}</span>
+      {% else %}<span class="small muted">{{ b.summary }}{% if b.app_version %} · Cookbook {{ b.app_version }}{% endif %}</span>{% endif %}
+      <span class="backup-actions">
+        <a class="btn small" href="/settings/backups/{{ b.name }}/download">Download</a>
+        {% if not b.error %}<a class="btn small" href="/settings/backups/{{ b.name }}/restore">Restore…</a>{% endif %}
+        <details class="inline-details"><summary class="linkbtn">delete</summary>
+          <form method="post" action="/settings/backups/{{ b.name }}/delete" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn small dangerbtn">Delete this backup</button></form></details>
+      </span>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="muted">No backups yet.</p>
+  {% endif %}
+
+  <details>
+    <summary>Restore from a backup file</summary>
+    <p class="small muted">Choose a backup you downloaded before, from this server or another one. You see what's in it and confirm before anything changes.</p>
+    <form method="post" action="/settings/backups/upload" enctype="multipart/form-data" class="stack" data-busy="Uploading and checking the backup…">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="file" name="file" accept=".zip,application/zip" required>
+      <div><button class="btn">Upload and check</button></div>
+    </form>
+  </details>
+</section>
+{% endif %}
+
 <section class="panel">
-  <h2>Backup</h2>
-  <p class="muted">Download every recipe, cookbook and calendar entry of your cookbook as JSON. For a full backup, snapshot the TrueNAS datasets (database and photos).</p>
+  <h2>Export your recipes</h2>
+  <p class="muted">Your recipes, cookbooks, cooking log and guests as a JSON file, to read or use in another program.{% if not user.is_admin %} Full backups of the server are made by your admin.{% endif %}</p>
   <a class="btn" href="/export.json">Download export</a>
 </section>
 
