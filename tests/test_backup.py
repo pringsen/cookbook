@@ -1,6 +1,8 @@
 """Backup and restore (v1.17). Run on an EMPTY database:
    DATA_DIR=$(mktemp -d) BACKUP_SCHEDULER=false PYTHONPATH=. python tests/test_backup.py
-   (or with DATABASE_URL=postgresql+psycopg://… for Postgres)"""
+   (or with DATABASE_URL=postgresql+psycopg://… for Postgres)
+# env: BACKUP_SCHEDULER=false
+"""
 import io
 import json
 import re

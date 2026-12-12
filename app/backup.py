@@ -38,7 +38,7 @@ from pathlib import Path
 from sqlalchemy import Boolean, Date, DateTime, Float, Integer, func, select, text
 
 from . import config
-from .db import Base, SessionLocal, engine, get_setting, set_setting
+from .db import Base, SessionLocal, backfill_served_guests, engine, get_setting, set_setting
 
 log = logging.getLogger("cookbook.backup")
 
@@ -363,6 +363,7 @@ def restore(path: Path, by: str = "") -> dict:
                         conn.execute(t.update().where(*(c == row[c.name] for c in pk)).values(**refs, **keep))
                 if engine.dialect.name == "postgresql":
                     _reset_sequences(conn)
+                backfill_served_guests(conn)   # a backup from before v1.18 has who was at the table only as text
 
             # Photos: make the uploads folder match the backup. The old ones are in the safety backup.
             config.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)

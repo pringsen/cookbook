@@ -67,7 +67,7 @@ from desktop and phone browsers on the home network.
 | Language | Python 3.13 (`python:3.13-slim` base image) |
 | Web framework | FastAPI 0.165 + Starlette 1.10, served by Uvicorn 0.54 (`uvicorn[standard]`) |
 | Templates | Jinja2 3.1, **server-rendered HTML**, no SPA, no build step. Small vanilla JS file for enhancements; every feature must also work without JS. |
-| ORM / DB | SQLAlchemy 2.1 (typed `Mapped[]` models), PostgreSQL 17 (`postgres:17-alpine`) via `psycopg[binary]` 3.3. SQLite fallback when `DATABASE_URL` is unset (dev). Tables created with `Base.metadata.create_all()` at start-up (no migrations in v1). |
+| ORM / DB | SQLAlchemy 2.1 (typed `Mapped[]` models), PostgreSQL 17 (`postgres:17-alpine`) via `psycopg[binary]` 3.3. SQLite fallback when `DATABASE_URL` is unset (dev). Tables created with `Base.metadata.create_all()` at start-up; from v1.18 schema changes are **Alembic** 1.20 migrations applied at start-up (section 5). |
 | Sessions | Starlette `SessionMiddleware` (signed cookie, needs `itsdangerous`), cookie `cookbook_session`, 60 days, SameSite=Lax, Secure if `SECURE_COOKIES=true`. |
 | Forms / uploads | `python-multipart` |
 | HTTP client | `httpx` 0.29 |
@@ -109,7 +109,10 @@ cookbook/
 ├── .env.example
 ├── .dockerignore              # .git, data, *.pyc, __pycache__, .env
 ├── requirements.txt
-├── .github/workflows/docker-publish.yml   # build & push to ghcr.io on every push to main
+├── alembic.ini                # only for `alembic revision`; the app migrates itself at start-up
+├── ruff.toml                  # lint: pyflakes + import order (CI runs `ruff check app tests`)
+├── tests/                     # run.py + test_*.py scripts and seeds/ (section 13)
+├── .github/workflows/docker-publish.yml   # test, then build & push to ghcr.io on every push to main
 └── app/
     ├── __init__.py
     ├── config.py              # env vars, data dirs, secret key
@@ -131,6 +134,8 @@ cookbook/
     ├── oauth.py               # OAuth 2.1 server for the Claude connector + bearer token check (6.8)
     ├── google.py              # Sign in with Google (OpenID Connect client) (6.9)
     ├── mcp_server.py          # remote MCP server at /mcp: JSON-RPC, tool definitions (6.8)
+    ├── ai_check.py            # `python -m app.ai_check`: every AI feature against the real API, scratch DB
+    ├── migrations/            # Alembic: env.py, versions/0001_baseline.py, 0002_served_guests.py (section 5)
     ├── main.py                # FastAPI app: startup, middleware, error pages, includes the routers
     ├── web.py                 # helpers the pages share: templates, render, sign-in, CSRF forms, images, lookups
     ├── routes/                # the pages, one APIRouter per area, included in the order of ROUTERS:
@@ -268,15 +273,23 @@ Relationship `recipes` ordered by title.
 
 **cook_logs** (cooking calendar): `id` · `recipe_id` FK recipes ON DELETE SET NULL, nullable · `title` str(300)
 (used when no recipe, and filled with the recipe title when a recipe is deleted) · `cooked_on` date indexed ·
-`guests` str(500) ("for whom", comma separated names) · `notes` text · `rating` int null · `user_id` FK users
+`guests` ("for whom": read and written as "Anna, Tom", stored as `served_guests` rows; the old str(500) column
+`guests` is still written as `guests_text` so an older image shows the same people) · `notes` text · `rating` int null · `user_id` FK users
 SET NULL · `bake` text default "" (v1.18, JSON, see 6.7a) · `photo` str(255) default "" (v1.18, crumb photo file in
 uploads) · `created_at`. Property `label` = recipe title or title or "Untitled".
 
 **meal_plan**: `id` · `day` date indexed · `meal` str(20) one of `breakfast|lunch|dinner|snack` (default dinner) ·
-`recipe_id` FK recipes ON DELETE CASCADE, nullable · `note` str(300) · `servings` int null · `guests` str(500)
-default "" (v1.13, "for whom", same format as cook_logs.guests) · `cooked` bool · `leftovers` bool default false (v1.15:
+`recipe_id` FK recipes ON DELETE CASCADE, nullable · `note` str(300) · `servings` int null · `guests` (v1.13,
+"for whom", stored like cook_logs.guests) · `cooked` bool · `leftovers` bool default false (v1.15:
 eats a dish cooked on an earlier day; `note` says "Leftovers from Saturday"; skipped when adding the planner's or the
 connector's meal plan to the shopping list). Property `label` = recipe title or note.
+
+**served_guests** (v1.18, migration 0002): one row per person at the table: `id` · `cook_log_id` FK cook_logs CASCADE
+or `meal_plan_id` FK meal_plan CASCADE (exactly one set, both indexed) · `position` int · `name` str(120) (first
+spelling kept) · `name_key` str(120) indexed (lower case). Relationship `CookLog.served` / `MealPlan.served`
+(selectin, delete-orphan). Names are split on commas, trimmed, inner spaces collapsed, duplicates dropped
+(`db.split_guest_names`). Filter in SQL with `CookLog.served.any(ServedGuest.name_key == name.lower())`;
+comparing `CookLog.guests` in a query raises `TypeError`.
 
 **guests** (v1.13, owned): `id` · `name` str(120) (matched case-insensitively against the names in `guests` fields) ·
 `profile` text, JSON list of `{kind: allergy|intolerance|like|dislike, label, strong: bool, words: "extra, match,
@@ -290,6 +303,21 @@ something was written about the person; the guest book itself is built from the 
 ON DELETE CASCADE, indexed (nullable only for the migration). `recipes` also has `share_token` str(40) nullable, unique
 index `ix_recipes_share_token` · `shared_by` str(120) default "" (name of the person a copy came from) ·
 `shared_from_id` int nullable, indexed, no FK (the original's id, in someone else's cookbook). See 6.10.
+
+### Database changes (Alembic, v1.18)
+
+`init_db()` runs at every start: `create_all()` (missing tables), the pre-Alembic columns in `NEW_COLUMNS` (frozen
+at v1.18), the indexes and `migrate_to_multi_user`; a database without an `alembic_version` table is stamped `0001`
+(the pre-migration baseline, an empty revision), then `alembic upgrade head` runs on the same connection
+(`app/migrations/`, batch mode so SQLite can alter tables). **Every schema change from v1.18 on is a migration** in
+`app/migrations/versions/NNNN_what.py` (`DATA_DIR=$(mktemp -d) alembic revision -m "…"` from the repo root makes the
+file; write `upgrade()` by hand). Because `create_all()` runs first, a migration that adds a table must skip
+`create_table` when it already exists (`sa.inspect(op.get_bind()).has_table(...)`); data copies must be idempotent.
+Keep old columns that an older image still reads for at least one release, so rolling back the image works.
+Revisions: `0001` baseline · `0002` served_guests (copies the comma text from cook_logs/meal_plan).
+`db.backfill_served_guests(conn)` runs after the migrations at every start (and should run after a restore): it
+makes the rows for entries that only have the comma text (a pre-v1.18 backup, or entries an older image added
+after a rollback). Who was at the table on an existing entry, changed while an older image ran, is not picked up.
 
 ---
 
@@ -1125,10 +1153,20 @@ with `pull_policy: always` (built by GitHub Actions, see CI below), env `PUID: "
 
 ### CI
 
-`.github/workflows/docker-publish.yml`: on push to `main`, `v*` tags and manual dispatch, build with buildx (GitHub
-Actions cache) and push `ghcr.io/<owner>/<repo>` tags `latest` (default branch), the git tag, and `sha-<short>`, with
-OCI labels (links the package to the repo), using `GITHUB_TOKEN` with `packages: write`. Platform linux/amd64. Build args `BUILD_NUMBER=${{ github.run_number }}`,
-`BUILD_SHA=${{ github.sha }}` and `BUILD_DATE` (UTC ISO time from a `date -u` step) feed the footer build line.
+`.github/workflows/docker-publish.yml`, two jobs:
+
+- **test** (every push, pull request and manual run): Python 3.13, `pip install -r requirements.txt ruff`,
+  `ruff check app tests`, then `python tests/run.py` on SQLite and again on PostgreSQL 17 (service container,
+  `TEST_POSTGRES_URL`).
+- **build** (`needs: test`, not for pull requests): buildx (GitHub Actions cache), push `ghcr.io/<owner>/<repo>` tags
+  `latest` (default branch), `v<APP_VERSION>` (read from `app/config.py`; the newest build of that release) and
+  `sha-<short>`, with OCI labels, using `GITHUB_TOKEN` with `packages: write`. Platform linux/amd64. A pushed git tag
+  `v*` must equal `v<APP_VERSION>` or the job fails. Build args `BUILD_NUMBER=${{ github.run_number }}`,
+  `BUILD_SHA=${{ github.sha }}` and `BUILD_DATE` (UTC ISO time) feed the footer build line.
+
+**Releases and rollback.** Bump `APP_VERSION` in `app/config.py` with every release. TrueNAS normally runs
+`:latest`; to pin or roll back, set the app's image to `ghcr.io/pringsen/cookbook:v1.16` (or a `sha-…` tag) and
+redeploy. Migrations never drop what the previous release reads, so going back one release keeps working.
 
 ---
 
@@ -1152,7 +1190,22 @@ OCI labels (links the package to the repo), using `GITHUB_TOKEN` with `packages:
 
 ---
 
-## 13. Acceptance tests (run against `docker compose up`)
+## 13. Tests
+
+`python tests/run.py` runs every `tests/test_*.py` in its own process on an empty database (a fresh SQLite
+`DATA_DIR`; with `TEST_POSTGRES_URL=postgresql+psycopg://user:pw@host:5432/postgres` a new PostgreSQL database per
+script). `python tests/run.py guest photo` runs only matching scripts. Scripts are plain Python with `assert`s
+against FastAPI's `TestClient`; a docstring line `# needs: seeds/x.py` runs a seed first on the same database and
+`# env: KEY=VALUE` sets extra environment. AI calls are scripted (`ai._request` or the `ai.*` helpers replaced).
+Scripts: ai_planner (6.6f), ai_check (the AI check with scripted answers), google + signup (6.9), guest_book (6.6e),
+history (6.6c), migrations (0002 from a v1.16-shaped database), multi_guest (calendar filter), multi_user
+(the v1.11 upgrade and isolation between people, 6.10), photo_edit (6.6g), smoke (every page, mocked AI flows).
+
+**Real AI check.** The tests never call the API. On a running install, `python -m app.ai_check` (inside the app
+container) runs link import, photo import, review, twists, serve-with ideas, a recipe draft and the 5-day plan
+against the real API with the configured key and model, on a throwaway SQLite database, and prints ok/FAIL each.
+
+### Acceptance tests (manual, run against `docker compose up`)
 
 1. Fresh start redirects `/` → `/setup`; creating an account logs in and shows "Hello, <name>".
 2. POST without/with wrong csrf → 400.
@@ -1302,8 +1355,7 @@ OCI labels (links the package to the repo), using `GITHUB_TOKEN` with `packages:
 ## 14. Known limitations / ideas for later
 
 - English UI only (German translation is easy to add: all text is in the templates).
-- Only additive migrations (new columns via `NEW_COLUMNS`); add Alembic before changing existing columns.
-- No drag-and-drop in the planner, no recipe sharing links, no nutrition data, no offline mode / PWA.
+- No drag-and-drop in the planner, no nutrition data, no offline mode / PWA.
 - E-paper mode targets e-readers with a web browser. Displays that only show images (e.g. TRMNL, Inkplate)
   would need a server-rendered PNG of `/kitchen`, which is not included.
 - Screen wake lock needs HTTPS on most browsers except on `localhost`; over plain HTTP on the LAN the iPad may
@@ -1313,5 +1365,5 @@ OCI labels (links the package to the repo), using `GITHUB_TOKEN` with `packages:
 - The Claude connector has no server-initiated messages (no SSE stream); it isn't needed for tools. Recipes,
   photos and bread formulas can't be deleted or uploaded through it. Only tested with a scripted client in the
   build environment, not yet with claude.ai itself.
-- Photo import with a real API key and link import from real recipe sites were not exercised in the v1 test
-  environment (no key, no outbound access); both are covered by mocked/sample tests.
+- The AI features are tested with scripted answers only; run `python -m app.ai_check` on the NAS to check them
+  against the real API. Link import from real recipe sites is covered by sample pages only.

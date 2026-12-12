@@ -15,11 +15,11 @@ import re
 from dataclasses import dataclass, field
 from datetime import date
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 
 from . import meals
 from . import ingredients as ing
-from .db import CookLog, Guest, MealPlan, Recipe
+from .db import CookLog, Guest, MealPlan, Recipe, ServedGuest, split_guest_names
 
 KINDS = ("allergy", "intolerance", "like", "dislike")
 KIND_LABEL = {"allergy": "Allergic to", "intolerance": "Intolerant to", "like": "Likes", "dislike": "Dislikes"}
@@ -89,14 +89,7 @@ SWAPS = {
 }
 
 
-def split_names(text: str | None) -> list[str]:
-    seen, out = set(), []
-    for p in (text or "").split(","):
-        p = " ".join(p.split())
-        if p and p.lower() not in seen:
-            seen.add(p.lower())
-            out.append(p)
-    return out
+split_names = split_guest_names
 
 
 def join_names(names: list[str]) -> str:
@@ -281,11 +274,9 @@ def get_or_create(db, name: str) -> Guest:
 def known_names(db) -> list[str]:
     """Everyone in the guest book: names from the cooking log, the planner and the profiles."""
     names: dict[str, str] = {}
-    for (text,) in db.execute(select(CookLog.guests).where(CookLog.guests != "")):
-        for n in split_names(text):
-            names.setdefault(n.lower(), n)
-    for (text,) in db.execute(select(MealPlan.guests).where(MealPlan.guests != "")):
-        for n in split_names(text):
+    for parent, fk in ((CookLog, ServedGuest.cook_log_id), (MealPlan, ServedGuest.meal_plan_id)):
+        # joined to the entry, so only this person's cookbook counts
+        for (n,) in db.execute(select(ServedGuest.name).join(parent, fk == parent.id).order_by(ServedGuest.id)):
             names.setdefault(n.lower(), n)
     for g in db.scalars(select(Guest)):
         names[g.name.lower()] = g.name
@@ -294,16 +285,14 @@ def known_names(db) -> list[str]:
 
 def logs_for(db, name: str) -> list[CookLog]:
     """Every meal served to this person, oldest first (all years)."""
-    rows = db.scalars(select(CookLog).where(func.lower(CookLog.guests).contains(name.lower()))
-                      .order_by(CookLog.cooked_on, CookLog.id)).all()
-    return [l for l in rows if has_name(l.guests, name)]
+    return list(db.scalars(select(CookLog).where(CookLog.served.any(ServedGuest.name_key == name.lower()))
+                           .order_by(CookLog.cooked_on, CookLog.id)))
 
 
 def plans_for(db, name: str, since: date) -> list[MealPlan]:
-    rows = db.scalars(select(MealPlan).where(MealPlan.day >= since, MealPlan.cooked.is_(False),
-                                             func.lower(MealPlan.guests).contains(name.lower()))
-                      .order_by(MealPlan.day, MealPlan.id)).all()
-    return [e for e in rows if has_name(e.guests, name)]
+    return list(db.scalars(select(MealPlan).where(MealPlan.day >= since, MealPlan.cooked.is_(False),
+                                                  MealPlan.served.any(ServedGuest.name_key == name.lower()))
+                           .order_by(MealPlan.day, MealPlan.id)))
 
 
 @dataclass
