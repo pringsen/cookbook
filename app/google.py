@@ -149,7 +149,7 @@ def google_login(request: Request, next: str = "/"):
 
 @router.get("/auth/google/callback")
 def google_callback(request: Request):
-    from .main import flash, go
+    from .web import flash, go
     flow = request.session.pop("google_flow", None) or {}
     p = request.query_params
     fail_to = "/settings" if flow.get("purpose") == "link" else "/login?next=" + flow.get("next", "/")
@@ -242,7 +242,7 @@ def google_callback(request: Request):
 
 @router.post("/settings/google/unlink")
 async def google_unlink(request: Request):
-    from .main import current_user, flash, go, read_form
+    from .web import current_user, flash, go, read_form
     await read_form(request)
     with SessionLocal() as db:
         user = current_user(request, db)
@@ -257,7 +257,7 @@ async def google_unlink(request: Request):
 
 @router.post("/settings/google/link")
 async def google_link(request: Request):
-    from .main import current_user, read_form
+    from .web import current_user, read_form
     await read_form(request)
     with SessionLocal() as db:
         current_user(request, db)
@@ -266,7 +266,7 @@ async def google_link(request: Request):
 
 @router.get("/auth/google/waiting")
 def google_waiting(request: Request):
-    from .main import go, render
+    from .web import go, render
     with SessionLocal() as db:
         who = db.get(User, request.session.get("waiting_uid") or 0)
         if who is None:
@@ -279,7 +279,7 @@ def google_waiting(request: Request):
 
 
 def _admin(request: Request, db) -> User:
-    from .main import current_user
+    from .web import current_user
     user = current_user(request, db)
     if not user.is_admin:
         raise HTTPException(403, "Only an admin can do that.")
@@ -288,7 +288,7 @@ def _admin(request: Request, db) -> User:
 
 @router.post("/settings/signup")
 async def signup_save(request: Request):
-    from .main import flash, go, read_form
+    from .web import flash, go, read_form
     form = await read_form(request)
     with SessionLocal() as db:
         _admin(request, db)
@@ -307,7 +307,7 @@ async def signup_save(request: Request):
 
 @router.post("/settings/signup/{uid}/{action}")
 async def signup_decide(request: Request, uid: int, action: str):
-    from .main import flash, go, read_form
+    from .web import flash, go, read_form
     await read_form(request)
     with SessionLocal() as db:
         _admin(request, db)
@@ -330,7 +330,7 @@ async def signup_decide(request: Request, uid: int, action: str):
 
 @router.post("/settings/people/{uid}/ai")
 async def person_ai(request: Request, uid: int):
-    from .main import flash, go, read_form
+    from .web import flash, go, read_form
     form = await read_form(request)
     with SessionLocal() as db:
         _admin(request, db)
