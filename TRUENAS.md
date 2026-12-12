@@ -70,9 +70,9 @@ TrueNAS fetch the newest image on every start. (If it doesn't, use **Edit** → 
 A build is only published after all tests pass on GitHub, so a red build never reaches the NAS.
 
 **Going back to an earlier version.** Every release is also published under its version number (the footer
-says which one you run, e.g. "Cookbook 1.17"). If a new version misbehaves, **Edit** the app, change
-`image: ghcr.io/pringsen/cookbook:latest` to the previous version, e.g. `ghcr.io/pringsen/cookbook:v1.16`, and
-**Save**. To pin one exact build, use its `sha-…` tag from the repository's package page instead. Switch back to
+says which one you run, e.g. "Cookbook 1.18"). If a new version misbehaves, **Edit** the app, change
+`image: ghcr.io/pringsen/cookbook:latest` to the previous version, e.g. `ghcr.io/pringsen/cookbook:v1.18`, and
+**Save** (version tags start with 1.18; for an older build use its `sha-…` tag). To pin one exact build, use its `sha-…` tag from the repository's package page instead. Switch back to
 `:latest` once a fix is out. Going back one release is safe: database changes are made so that the previous version
 still runs on the upgraded database.
 

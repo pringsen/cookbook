@@ -8,7 +8,7 @@ from fastapi.responses import HTMLResponse
 from PIL import Image, ImageOps
 from sqlalchemy import or_, select
 
-from .. import bread, config, guests, importer, kitchen, meals, photos
+from .. import bakelog, bread, config, guests, importer, kitchen, meals, photos
 from .. import ingredients as ing
 from ..actions import add_to_shopping, recipe_change
 from ..db import ROLES, Cookbook, CookLog, MealPart, MealPlan, Pairing, Recipe
@@ -239,7 +239,7 @@ def link_new_dish(db, r: Recipe, form) -> str:
 
 @router.get("/recipes/{rid}", response_class=HTMLResponse)
 def recipe_view(request: Request, rid: int, servings: int | None = None, piece_weight: float | None = None,
-                total: float | None = None):
+                total: float | None = None, bake: int | None = None):
     with db_session() as db:
         user = current_user(request, db)
         r = recipe_or_404(db, rid)
@@ -258,6 +258,7 @@ def recipe_view(request: Request, rid: int, servings: int | None = None, piece_w
         cookbooks = db.scalars(select(Cookbook).order_by(Cookbook.name)).all()
         review = kitchen.review_data(latest_review(db, r), r)
         table = guest_table(request, db, r, lines)
+        bakes = bake_log(r, bake) if r.kind == "bread" else None
         return render(request, "recipe.html", {
             "r": r, "lines": lines, "servings": servings or r.servings, "factor": factor, "res": res,
             "piece_weight": piece_weight, "total": total,
@@ -268,7 +269,24 @@ def recipe_view(request: Request, rid: int, servings: int | None = None, piece_w
             "marks": kitchen.marks(review, r, scaled=factor != 1),
             "twists": recipe_twists(db, r), "version_count": version_count(db, r),
             "share_url": share_url(request, r), "table": table,
-            "people": guests.known_names(db)}, user=user)
+            "people": guests.known_names(db), "bakes": bakes}, user=user)
+
+
+def bake_log(r: Recipe, edit_id: int | None) -> dict:
+    """The bake log under a bread's method (v1.18): the bakes, the log form (a new bake filled in from the recipe
+    and the last bake, or the bake being changed), and the hydration tip."""
+    es = bakelog.entries(r.logs)
+    res = bread.compute(bread.load(r.bread))
+    show, same = bakelog.columns(es)
+    edit = next((e for e in es if e.log.id == edit_id), None)
+    if edit:
+        form = {k: bakelog.fmt(k, v).replace(f" {bakelog.UNIT[k]}", "") if k in bakelog.NUMERIC else v
+                for k, v in edit.values.items() if k in bakelog.KEYS}
+    else:
+        form = bakelog.prefill(es, res)
+    return {"entries": es, "show": show, "same": same, "edit": edit, "form": form,
+            "fields": bakelog.FIELDS, "tip": bakelog.tip(es, res),
+            "any_data": any(bakelog.has_data(e.log) for e in es)}
 
 
 def guest_table(request: Request, db, r: Recipe, lines: list[str]) -> dict | None:

@@ -1,5 +1,5 @@
 # Tests every push and pull request. On main (and v* tags) it then builds the image and publishes it as
-# ghcr.io/<owner>/<repo>:latest, plus :v<APP_VERSION> (the newest build of that release, e.g. :v1.17) and
+# ghcr.io/<owner>/<repo>:latest, plus :v<APP_VERSION> (the newest build of that release, e.g. :v1.18) and
 # :sha-<commit>, so TrueNAS can pin a known-good version and roll back. Nothing is published if a test fails.
 name: Test and publish Docker image
 on:

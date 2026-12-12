@@ -57,7 +57,7 @@ with engine.connect() as conn:
     assert conn.execute(text("SELECT count(*) FROM served_guests")).scalar() == 3  # Tom + Anna, Lena
 print("migrations: all good")
 
-# rows that only have the old text (a pre-v1.17 backup restored, or an older image after a rollback) are picked up
+# rows that only have the old text (a pre-v1.18 backup restored, or an older image after a rollback) are picked up
 from app.db import backfill_served_guests  # noqa: E402
 with engine.begin() as conn:
     conn.execute(text("DELETE FROM served_guests"))

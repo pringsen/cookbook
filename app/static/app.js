@@ -857,3 +857,32 @@ document.addEventListener("change", (e) => {
     }) : "";
   });
 })();
+
+// Bake log (v1.18): show the chosen crumb photo, take a pasted one, and ask before deleting a bake.
+(() => {
+  const drop = document.querySelector("[data-bake-photo]");
+  if (drop) {
+    const input = drop.querySelector("input[type=file]");
+    const preview = drop.querySelector("img");
+    const show = (file) => {
+      if (!file) return;
+      preview.src = URL.createObjectURL(file);
+      preview.hidden = false;
+      drop.classList.add("has");
+    };
+    if (preview.getAttribute("src")) drop.classList.add("has");
+    input.addEventListener("change", () => show(input.files[0]));
+    document.addEventListener("paste", (e) => {
+      const cd = e.clipboardData;
+      const file = cd && [...cd.files].find((f) => /^image\//.test(f.type));
+      if (!file || !window.DataTransfer) return;
+      e.preventDefault();
+      const dt = new DataTransfer();
+      dt.items.add(file);
+      input.files = dt.files;
+      show(file);
+    });
+  }
+  document.querySelectorAll("form[data-confirm]").forEach((f) =>
+    f.addEventListener("submit", (e) => { if (!window.confirm(f.dataset.confirm)) e.preventDefault(); }));
+})();

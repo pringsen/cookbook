@@ -35,6 +35,7 @@ from desktop and phone browsers on the home network.
 | URL import | Paste a recipe URL. The page's schema.org/Recipe data is parsed (recipe-scrapers, then own JSON-LD parser). If the page has no structured data and AI is configured, Claude reads the page text. Recipe image is downloaded. Result opens as a draft in the edit form. |
 | Manual entry | "Write a recipe" form. |
 | Bread recipes | A recipe can be of type **Bread**. Instead of an ingredient list it stores a baker's percentage formula (same layout as a bakery spreadsheet): flour blend (each flour as % of total flour), other ingredients as % of flour (water, salt, oil…, liquids marked), levain as % of flour and its composition. Dough size = number of pieces × piece weight, or a target dough weight. The recipe page shows a table with **Recipe / Levain / Final dough** columns (% and grams), total hydration, and lets you resize (e.g. 28 × 75 g) without editing; the table updates live while you type. Live preview while editing. Shopping list and cook mode use the computed grams. |
+| Bake log | Bread recipes have a **Bake log** under the method: one row per bake, newest first, with hydration, levain, room / dough temperature, bulk time and rise, proof, oven, a **crumb photo**, stars and notes. Values that changed from the bake before are marked in the accent colour; levain and oven only get a column once they ever changed (otherwise one line says they were the same every time). The best-rated bake is marked "Best so far". **Log today's bake** is filled in from the recipe (hydration, levain) and the last bake (everything else); the photo can be chosen, taken or pasted. Every bake is also a cooking-calendar entry. Edit a bake later (e.g. to add the photo once the loaf has cooled) or delete it. **For the next bake**: when the best bake used another hydration than the recipe, a tip says so (with the lower-rated bakes nearby) and offers **Set recipe to N %** (changes the water; the old version is kept in History) or **Keep**. |
 | Levain calculator | For sourdough: build the levain from a starter with a feed ratio starter : water : flour (e.g. 1:3:5) and a **starter hydration** input (e.g. 60 % stiff or 100 % liquid). Shows grams of starter, water and flour, the resulting levain hydration and its total flour/water. Inside a bread recipe it is a switch: the levain's water % then follows from the ratio, and the build amount can include an extra % (leftover in the jar). Stand-alone page at `/levain`; results update live while you type (no Calculate button). |
 | Meals | A recipe can be of type **Meal**: several dishes, each a normal recipe from the collection with a **role** (Main, Side, Starter, Sauce, Salad, Bread, Dessert, Drink) and optional own servings. The meal page has a **menu card** (one row per dish: picture, role, name, times, link to its chapter), **Serve with** ideas, a **game plan** (timeline worked out backwards from a serving time using each dish's prep and cook times), one numbered **chapter** per dish (ingredients + method, scaled to the meal's servings) and a "Bring it together" section (the meal's own steps). A sticky jump bar links the sections. Cook mode, planner, shopping list and kitchen display treat a meal as one entry and expand its dishes. |
 | Serve with | Every recipe and meal has a "Serve with" row: your own recipes that go with it (add any recipe with a role) and **AI alternatives** ("Suggest more" asks Claude for 3 ideas). AI ideas are shown faded with an "✦ AI" badge until you turn one into a recipe with **Create recipe**: Claude drafts the full recipe, which opens in the normal form; after saving you choose to add it to the meal, replace one of its dishes (the replaced dish stays as an alternative), or only keep it as an alternative, and optionally to suggest it with the meal's main dish everywhere. On a meal, a "Serve with" recipe can be added or swapped in with one click; a meal also shows the ideas of its main dish. "Write a new side dish" opens a blank form that adds the result to the meal. |
@@ -66,7 +67,7 @@ from desktop and phone browsers on the home network.
 | Language | Python 3.13 (`python:3.13-slim` base image) |
 | Web framework | FastAPI 0.165 + Starlette 1.10, served by Uvicorn 0.54 (`uvicorn[standard]`) |
 | Templates | Jinja2 3.1, **server-rendered HTML**, no SPA, no build step. Small vanilla JS file for enhancements; every feature must also work without JS. |
-| ORM / DB | SQLAlchemy 2.1 (typed `Mapped[]` models), PostgreSQL 17 (`postgres:17-alpine`) via `psycopg[binary]` 3.3. SQLite fallback when `DATABASE_URL` is unset (dev). Tables created with `Base.metadata.create_all()` at start-up; from v1.17 schema changes are **Alembic** 1.20 migrations applied at start-up (section 5). |
+| ORM / DB | SQLAlchemy 2.1 (typed `Mapped[]` models), PostgreSQL 17 (`postgres:17-alpine`) via `psycopg[binary]` 3.3. SQLite fallback when `DATABASE_URL` is unset (dev). Tables created with `Base.metadata.create_all()` at start-up; from v1.18 schema changes are **Alembic** 1.20 migrations applied at start-up (section 5). |
 | Sessions | Starlette `SessionMiddleware` (signed cookie, needs `itsdangerous`), cookie `cookbook_session`, 60 days, SameSite=Lax, Secure if `SECURE_COOKIES=true`. |
 | Forms / uploads | `python-multipart` |
 | HTTP client | `httpx` 0.29 |
@@ -270,7 +271,8 @@ Relationship `recipes` ordered by title.
 (used when no recipe, and filled with the recipe title when a recipe is deleted) · `cooked_on` date indexed ·
 `guests` ("for whom": read and written as "Anna, Tom", stored as `served_guests` rows; the old str(500) column
 `guests` is still written as `guests_text` so an older image shows the same people) · `notes` text · `rating` int null · `user_id` FK users
-SET NULL · `created_at`. Property `label` = recipe title or title or "Untitled".
+SET NULL · `bake` text default "" (v1.18, JSON, see 6.7a) · `photo` str(255) default "" (v1.18, crumb photo file in
+uploads) · `created_at`. Property `label` = recipe title or title or "Untitled".
 
 **meal_plan**: `id` · `day` date indexed · `meal` str(20) one of `breakfast|lunch|dinner|snack` (default dinner) ·
 `recipe_id` FK recipes ON DELETE CASCADE, nullable · `note` str(300) · `servings` int null · `guests` (v1.13,
@@ -278,7 +280,7 @@ SET NULL · `created_at`. Property `label` = recipe title or title or "Untitled"
 eats a dish cooked on an earlier day; `note` says "Leftovers from Saturday"; skipped when adding the planner's or the
 connector's meal plan to the shopping list). Property `label` = recipe title or note.
 
-**served_guests** (v1.17, migration 0002): one row per person at the table: `id` · `cook_log_id` FK cook_logs CASCADE
+**served_guests** (v1.18, migration 0002): one row per person at the table: `id` · `cook_log_id` FK cook_logs CASCADE
 or `meal_plan_id` FK meal_plan CASCADE (exactly one set, both indexed) · `position` int · `name` str(120) (first
 spelling kept) · `name_key` str(120) indexed (lower case). Relationship `CookLog.served` / `MealPlan.served`
 (selectin, delete-orphan). Names are split on commas, trimmed, inner spaces collapsed, duplicates dropped
@@ -298,19 +300,19 @@ ON DELETE CASCADE, indexed (nullable only for the migration). `recipes` also has
 index `ix_recipes_share_token` · `shared_by` str(120) default "" (name of the person a copy came from) ·
 `shared_from_id` int nullable, indexed, no FK (the original's id, in someone else's cookbook). See 6.10.
 
-### Database changes (Alembic, v1.17)
+### Database changes (Alembic, v1.18)
 
 `init_db()` runs at every start: `create_all()` (missing tables), the pre-Alembic columns in `NEW_COLUMNS` (frozen
-at v1.16), the indexes and `migrate_to_multi_user`; a database without an `alembic_version` table is stamped `0001`
-(the v1.16 baseline, an empty revision), then `alembic upgrade head` runs on the same connection
-(`app/migrations/`, batch mode so SQLite can alter tables). **Every schema change from v1.17 on is a migration** in
+at v1.18), the indexes and `migrate_to_multi_user`; a database without an `alembic_version` table is stamped `0001`
+(the pre-migration baseline, an empty revision), then `alembic upgrade head` runs on the same connection
+(`app/migrations/`, batch mode so SQLite can alter tables). **Every schema change from v1.18 on is a migration** in
 `app/migrations/versions/NNNN_what.py` (`DATA_DIR=$(mktemp -d) alembic revision -m "…"` from the repo root makes the
 file; write `upgrade()` by hand). Because `create_all()` runs first, a migration that adds a table must skip
 `create_table` when it already exists (`sa.inspect(op.get_bind()).has_table(...)`); data copies must be idempotent.
 Keep old columns that an older image still reads for at least one release, so rolling back the image works.
 Revisions: `0001` baseline · `0002` served_guests (copies the comma text from cook_logs/meal_plan).
 `db.backfill_served_guests(conn)` runs after the migrations at every start (and should run after a restore): it
-makes the rows for entries that only have the comma text (a pre-v1.17 backup, or entries an older image added
+makes the rows for entries that only have the comma text (a pre-v1.18 backup, or entries an older image added
 after a rollback). Who was at the table on an existing entry, changed while an older image ran, is not picked up.
 
 ---
@@ -625,6 +627,25 @@ accepts `piece_weight` / `total` too, so a resized dough carries into it.
 
 ---
 
+### 6.7a Bake log (`app/bakelog.py`, `app/routes/bakelog.py`, `_bake_log.html`, v1.18)
+
+A bake is a CookLog of a bread recipe with `bake` = JSON `{hydration, levain, room, dough}` (numbers: %, %, °C, °C;
+"74 %", "25,5" are read as numbers) and `{bulk, rise, proof, oven}` (free text ≤ 60 chars), plus `photo`. Only
+`kind == "bread"` recipes show the section and accept the routes (else 400). Ledger = all the recipe's logs, newest
+first; a value is *changed* when it differs (case-insensitive) from the previous log that has bake data, and both
+have it. *Best so far* = the highest rating, latest of equals, only when some bake is rated lower. Prefill: hydration
+and levain from the recipe's computed formula, the rest from the newest bake with data. Tip: among bakes with a
+rating and a hydration, the best one (same rule); shown when its hydration differs from the recipe's by ≥ 0.05 and the
+bake isn't marked `tip_kept`; lists up to 2 lower-rated bakes at other hydrations, nearest first. **Set** adds the
+difference to the first liquid row named water/Wasser (else the first liquid; refused if it would go below 0 or
+there is no liquid), recomputes the ingredient text and records a History version "Hydration set to N % from the bake
+log" (source edit). **Keep** stores `tip_kept` = that hydration on the bake (kept while that bake's hydration stays).
+Photos are stored like uploads (EXIF-rotated, ≤ 1600 px JPEG); replacing, "Remove photo", deleting the bake (here or
+in the calendar) delete the file. On phones the ledger turns into one card per bake; e-paper shows it in black and
+white (best bake = thick left rule). The connector's `get_cooking_log` returns a `bake` object for bakes.
+
+---
+
 ### 6.8 Claude connector: MCP server and OAuth (`app/mcp_server.py`, `app/oauth.py`)
 
 **Transport.** Streamable HTTP, stateless: `POST /mcp` takes one JSON-RPC 2.0 message (or a list) and answers with
@@ -873,6 +894,7 @@ session. Errors render `error.html` with code and friendly text.
 | GET `/levain?target=45&s=1&w=3&f=5&h=100` | stand-alone levain calculator (works without JS, live with JS) |
 | GET/POST `/recipes/{id}/edit` | edit; image upload / paste / crop+rotate (`image_edit`) / remove / keep |
 | POST `/recipes/{id}/delete`, `/favorite`, `/cookbooks`, `/shopping`, `/cooked`, `/plan` | actions from the detail page |
+| GET `/recipes/{id}?bake={log_id}`; POST `/recipes/{id}/bakes` (+`log_id` to change), `/recipes/{id}/bakes/{log_id}/delete`, `/recipes/{id}/bakes/{log_id}/hydration` (`action=set|keep`) | bake log of a bread (v1.18) |
 | GET `/import?tab=photo|url` | import page |
 | POST `/import/url`, `/import/photo` | return the pre-filled recipe form (not saved yet) |
 | GET `/cookbooks`, POST `/cookbooks/new` | list + create |
@@ -973,8 +995,8 @@ then the "book design layer", then e-paper/tablet overrides that must win over i
   `base.html` puts `class="mode-{{ mode }}"` on `<body>`. All mode styling is CSS scoped under
   `.mode-tablet` / `.mode-epaper`; templates differ only where noted.
 - Build line: the same footer shows, right-aligned (below on phones), which build is running as a quiet colophon in
-  small italic serif, muted: "Cookbook 1.17 · Build 43 · 3f9c2ab · 1 Dec 2026" (`APP_VERSION` in `config.py`, CI run
-  number, short commit, build date; hover shows the full UTC time and commit). Without build args: "Cookbook 1.17 ·
+  small italic serif, muted: "Cookbook 1.18 · Build 43 · 3f9c2ab · 1 Dec 2026" (`APP_VERSION` in `config.py`, CI run
+  number, short commit, build date; hover shows the full UTC time and commit). Without build args: "Cookbook 1.18 ·
   local build". E-paper: upright, full black. Not shown in cook mode or when signed out.
 - Switching: a small footer on every signed-in page ("Display: Standard · Tablet · E-paper") and a card picker
   in Settings → "Display mode for this device".
@@ -1272,6 +1294,12 @@ against the real API with the configured key and model, on a throwaway SQLite da
     browser (Playwright): paste on the page opens the editor, rotate + −3° + square + dragged handles → the saved
     photo matches the crop on screen pixel for pixel; reopening shows the original with the last crop; on a phone
     the Paste button reads the clipboard. Starting a v1.15 database adds the two columns (SQLite and Postgres 16).
+33. Bake log (v1.18, `tests/test_bake_log.py`): a new bread shows "Nothing logged yet" with hydration 72 prefilled;
+    a soup has no bake log and `/bakes` → 400. Four bakes (70 ★3, 72 ★4 + photo, 74 ★5 + photo, 76 ★3) are four
+    calendar entries; the newest marks hydration, bulk and rise as changed; 29 Nov is "Best so far"; levain and oven
+    are one line; the form has the recipe's 72 and the last bulk "4 h 30"; the tip offers "Set recipe to 74 %" and
+    mentions 76 % ★★★. Changing a bake keeps its photo. Keep hides the tip; Set makes the formula 74 % and adds a
+    History version. Another person gets 404 on changing or deleting. Deleting removes the bake and its photo.
 
 ---
 

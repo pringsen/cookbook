@@ -1,4 +1,4 @@
-"""Baseline: the schema of v1.16, as built by create_all() plus db.LEGACY_COLUMNS.
+"""Baseline: the schema from before migrations (up to v1.18), as built by create_all() plus db.NEW_COLUMNS.
 
 Databases from before Alembic are brought to this point by db.legacy_bootstrap() and stamped with it.
 

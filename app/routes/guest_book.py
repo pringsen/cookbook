@@ -7,7 +7,7 @@ from sqlalchemy import func, select
 
 from .. import guests
 from ..db import CookLog
-from ..web import current_user, db_session, flash, go, my_recipe_id, read_form, render, to_date, to_int
+from ..web import current_user, db_session, delete_image, flash, go, my_recipe_id, read_form, render, to_date, to_int
 
 router = APIRouter()
 
@@ -136,6 +136,7 @@ async def calendar_delete(request: Request, lid: int):
         l = db.get(CookLog, lid)
         m = l.cooked_on.strftime("%Y-%m") if l else ""
         if l:
+            delete_image(l.photo)   # a bake's crumb photo
             db.delete(l)
             db.commit()
     return go(f"/calendar?month={m}")

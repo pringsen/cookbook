@@ -293,6 +293,9 @@ class CookLog(Base):
     user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     # Whose cookbook this belongs to. Every user has their own; see "Per-user data" at the end of this file.
     owner_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
+    # Bake log (v1.18): for a bread, how this bake went, as JSON (see bakelog.FIELDS), and a crumb photo.
+    bake: Mapped[str] = mapped_column(Text, default="")
+    photo: Mapped[str] = mapped_column(String(255), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
     recipe: Mapped[Recipe | None] = relationship(back_populates="logs")
@@ -431,7 +434,7 @@ class ApiToken(Base):
 
 OWNER_DDL = "INTEGER REFERENCES users(id) ON DELETE CASCADE"
 
-# Columns added between v1.0 and v1.16, before migrations. create_all() does not alter existing tables, so they are
+# Columns added between v1.0 and v1.18, before migrations. create_all() does not alter existing tables, so they are
 # added by hand at every start (a no-op once there). Frozen: new schema changes go in an Alembic migration in
 # app/migrations/versions/ (see README, "Database changes").
 NEW_COLUMNS = {
@@ -456,7 +459,8 @@ NEW_COLUMNS = {
         "image_edit": "TEXT NOT NULL DEFAULT ''",
     },
     "cookbooks": {"owner_id": OWNER_DDL},
-    "cook_logs": {"owner_id": OWNER_DDL},
+    "cook_logs": {"owner_id": OWNER_DDL, "bake": "TEXT NOT NULL DEFAULT ''",
+                  "photo": "VARCHAR(255) NOT NULL DEFAULT ''"},
     "meal_plan": {"owner_id": OWNER_DDL, "guests": "VARCHAR(500) NOT NULL DEFAULT ''",
                   "leftovers": "BOOLEAN NOT NULL DEFAULT FALSE"},
     "shopping_items": {"owner_id": OWNER_DDL},
@@ -469,7 +473,7 @@ NEW_COLUMNS = {
 
 def init_db() -> None:
     """Bring the database up to date at start-up: create missing tables, add the pre-Alembic columns, mark a
-    database from before migrations as the v1.16 baseline (0001), then run the migrations up to head."""
+    database from before migrations as the baseline (0001), then run the migrations up to head."""
     from alembic import command
     from alembic.config import Config
     from sqlalchemy import inspect, text
@@ -498,7 +502,7 @@ def init_db() -> None:
 
 def backfill_served_guests(conn) -> int:
     """Make served_guests rows for entries that only have the old comma text (a database restored from a backup
-    made before v1.17, or rows written by an older image after a rollback). Idempotent; returns rows added."""
+    made before v1.18, or rows written by an older image after a rollback). Idempotent; returns rows added."""
     from sqlalchemy import insert, text
     added = 0
     for table, fk in (("cook_logs", "cook_log_id"), ("meal_plan", "meal_plan_id")):

@@ -1,0 +1,87 @@
+{# Bake log under a bread's method (v1.18). Needs: r, bakes (see routes/recipes.py bake_log), csrf, today. #}
+{% set B = bakes %}
+{% macro val(e, k) %}{% set v = e.show(k) %}{% if v %}<span class="{{ 'chg' if k in e.changed }}">{{ v }}</span>{% else %}<span class="muted">–</span>{% endif %}{% endmacro %}
+<section class="bakelog" id="bakelog">
+  <div class="sechead"><h2>Bake log</h2>
+    {% if B.entries %}<span class="bl-count">{{ B.entries|length }} bake{{ 's' if B.entries|length != 1 }} · since {{ B.entries[-1].log.cooked_on.strftime('%d %b %Y') }}</span>{% endif %}
+  </div>
+  {% if B.entries %}
+  <p class="bl-sub">Each bake as you made it.{% if B.any_data and B.entries|length > 1 %} <span class="chg">Marked</span> values changed from the bake before.{% endif %}</p>
+
+  {% if B.tip %}{% set t = B.tip %}
+  <div class="bl-tip noprint">
+    <span class="bl-k">For the next bake</span>
+    <p>Your best bake was <b>{{ t.best.show('hydration') }}</b> ({{ '★' * t.best.log.rating }}, {{ t.best.log.cooked_on.strftime('%d %b') }}){% if t.best.values.get('rise') %} with bulk stopped at {{ t.best.show('rise') }}{% endif %}.
+      {% for w in t.worse %}At {{ w.show('hydration') }} you gave it {{ '★' * w.log.rating }}. {% endfor %}
+      The recipe says <b>{{ ('%g' % t.recipe_hydration) }} %</b>.</p>
+    <form method="post" action="/recipes/{{ r.id }}/bakes/{{ t.best.log.id }}/hydration" class="bl-tipform">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="btn primary small" name="action" value="set">Set recipe to {{ t.best.show('hydration') }}</button>
+      <button class="btn small" name="action" value="keep">Keep {{ ('%g' % t.recipe_hydration) }} %</button>
+      <span class="bl-hint">Changing it keeps the old version in History, like any edit.</span>
+    </form>
+  </div>
+  {% endif %}
+
+  <div class="bl-wrap">
+  <table class="ledger">
+    <thead><tr><th>Baked</th><th>Hydration</th>{% if 'levain' in B.show %}<th>Levain</th>{% endif %}<th>Room / dough</th><th>Bulk</th><th>Proof</th>{% if 'oven' in B.show %}<th>Bake</th>{% endif %}<th>Crumb</th><th>Result</th><th>Notes</th><th class="noprint"></th></tr></thead>
+    <tbody>
+    {% for e in B.entries %}
+      <tr class="{{ 'best' if e.best }}{{ ' editing' if B.edit and B.edit.log.id == e.log.id }}">
+        <td class="date">{{ e.log.cooked_on.strftime('%d %b') }}<small>{{ e.log.cooked_on.strftime('%a %Y') }}</small>{% if e.best %}<span class="bl-best">Best so far</span>{% endif %}</td>
+        <td class="n" data-l="Hydration">{{ val(e, 'hydration') }}</td>
+        {% if 'levain' in B.show %}<td class="n" data-l="Levain">{{ val(e, 'levain') }}</td>{% endif %}
+        <td class="n" data-l="Room / dough">{% if e.show('room') or e.show('dough') %}{{ val(e, 'room') }} / {{ val(e, 'dough') }}{% else %}<span class="muted">–</span>{% endif %}</td>
+        <td class="n" data-l="Bulk">{{ val(e, 'bulk') }}{% if e.show('rise') %}<br><small class="muted">rise <span class="{{ 'chg' if 'rise' in e.changed }}">{{ e.show('rise') }}</span></small>{% endif %}</td>
+        <td class="n" data-l="Proof">{{ val(e, 'proof') }}</td>
+        {% if 'oven' in B.show %}<td data-l="Bake">{{ val(e, 'oven') }}</td>{% endif %}
+        <td class="crumb">{% if e.log.photo %}<a href="/media/{{ e.log.photo }}" target="_blank"><img class="bl-thumb" src="/media/{{ e.log.photo }}" alt="Crumb, {{ e.log.cooked_on.strftime('%d %b') }}" loading="lazy"></a>{% else %}<span class="muted">–</span>{% endif %}</td>
+        <td class="stars">{% if e.log.rating %}{{ '★' * e.log.rating }}<span class="off">{{ '★' * (5 - e.log.rating) }}</span>{% else %}<span class="muted">–</span>{% endif %}</td>
+        <td class="note">{{ e.log.notes }}{% if e.log.guests %}<small class="muted"> · for {{ e.log.guests }}</small>{% endif %}</td>
+        <td class="noprint"><a class="bl-edit" href="/recipes/{{ r.id }}?bake={{ e.log.id }}#bakeform">Edit</a></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% if B.same %}<p class="bl-legend">{% for k, v in B.same.items() %}{{ ('Levain' if loop.first else 'levain') if k == 'levain' else ('Bake' if loop.first else 'bake') }} {{ v }}{{ ' and ' if not loop.last }}{% endfor %} every time, so not shown.</p>{% endif %}
+  {% else %}
+  <p class="bl-sub">Nothing logged yet. Note how each bake went, with a photo of the crumb, and tune the recipe from there.</p>
+  {% endif %}
+
+  {% set f = B.form %}
+  <form class="bl-form noprint" id="bakeform" method="post" action="/recipes/{{ r.id }}/bakes" enctype="multipart/form-data">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {% if B.edit %}<input type="hidden" name="log_id" value="{{ B.edit.log.id }}">{% endif %}
+    <div class="sechead"><h3>{{ 'Change the bake of ' ~ B.edit.log.cooked_on.strftime('%d %b') if B.edit else "Log today's bake" }}</h3>
+      <span class="bl-hint">{{ 'Add the crumb photo once it has cooled.' if B.edit else 'Filled in from the recipe and your last bake. Change what you did differently.' }}</span></div>
+    <div class="bl-grid">
+      <label>Date <input type="date" name="cooked_on" value="{{ (B.edit.log.cooked_on if B.edit else today).isoformat() }}"></label>
+      <label>Hydration % <input name="hydration" inputmode="decimal" value="{{ f.get('hydration', '') }}"></label>
+      <label>Levain % <input name="levain" inputmode="decimal" value="{{ f.get('levain', '') }}"></label>
+      <label>Room °C <input name="room" inputmode="decimal" value="{{ f.get('room', '') }}" placeholder="22"></label>
+      <label>Dough °C <input name="dough" inputmode="decimal" value="{{ f.get('dough', '') }}" placeholder="25"></label>
+      <label>Bulk <input name="bulk" value="{{ f.get('bulk', '') }}" placeholder="4 h 45"></label>
+      <label>Rise in bulk <input name="rise" value="{{ f.get('rise', '') }}" placeholder="+60 %"></label>
+      <label>Proof <input name="proof" value="{{ f.get('proof', '') }}" placeholder="13 h fridge"></label>
+      <label>Bake <input name="oven" value="{{ f.get('oven', '') }}" placeholder="250 → 230 °C · 45 min"></label>
+      <label>Result <select name="rating"><option value="">–</option>{% for i in range(5,0,-1) %}<option value="{{ i }}" {{ 'selected' if B.edit and B.edit.log.rating == i }}>{{ '★' * i }}</option>{% endfor %}</select></label>
+      <label class="bl-drop" data-bake-photo>
+        <input type="file" name="photo" accept="image/*">
+        {% if B.edit and B.edit.log.photo %}<img src="/media/{{ B.edit.log.photo }}" alt="">{% else %}<img alt="" hidden>{% endif %}
+        <span>📷 Crumb photo<br><small>choose, paste or take one</small></span>
+      </label>
+      <label class="bl-notes">Notes <input name="notes" value="{{ B.edit.log.notes if B.edit else '' }}" placeholder="e.g. shaped tighter, great oven spring"></label>
+    </div>
+    <div class="bl-actions">
+      <button class="btn primary">{{ 'Save changes' if B.edit else 'Add to bake log' }}</button>
+      {% if B.edit %}
+        {% if B.edit.log.photo %}<label class="bl-hint"><input type="checkbox" name="remove_photo" value="1"> Remove photo</label>{% endif %}
+        <a class="btn" href="/recipes/{{ r.id }}#bakelog">Cancel</a>
+        <button class="btn dangerbtn" form="bakedel">Delete bake</button>
+      {% else %}<span class="bl-hint">Also adds the bake to your cooking calendar.</span>{% endif %}
+    </div>
+  </form>
+  {% if B.edit %}<form id="bakedel" method="post" action="/recipes/{{ r.id }}/bakes/{{ B.edit.log.id }}/delete" data-confirm="Delete this bake and its photo?"><input type="hidden" name="csrf" value="{{ csrf }}"></form>{% endif %}
+</section>
