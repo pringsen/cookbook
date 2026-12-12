@@ -25,7 +25,7 @@ from . import ai
 from . import guests as gb
 from . import meals
 from . import ingredients as ing
-from .db import CookLog, Guest, MealPlan, Recipe, get_setting, set_setting, user_key
+from .db import CookLog, MealPlan, Recipe, get_setting, set_setting, user_key
 
 DAYS = 5
 MAX_IN_A_ROW = 2

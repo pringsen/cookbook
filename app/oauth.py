@@ -236,7 +236,7 @@ def _back(redirect_uri: str, **params) -> RedirectResponse:
 
 
 def authorize_form(request: Request):
-    from .main import render  # late import: main includes this router
+    from .web import render  # late import: main includes this router
     p = request.query_params
     with SessionLocal() as db:
         client, redirect_uri = _check_request(db, p)
@@ -260,7 +260,7 @@ def authorize_form(request: Request):
 
 
 async def authorize_submit(request: Request):
-    from .main import read_form
+    from .web import read_form
     form = await read_form(request)
     with SessionLocal() as db:
         client, redirect_uri = _check_request(db, form)
