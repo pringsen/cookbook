@@ -1349,6 +1349,12 @@ against the real API with the configured key and model, on a throwaway SQLite da
     leave no temp files. An older backup (missing columns, an unknown table) restores with defaults and reports the
     skipped table. Nightly: due from the set hour, once a day, off when disabled; three nights with keep 2 leave the
     two newest nightly backups and all others. Passes on SQLite and Postgres 16.
+34. Bake log (v1.18, `tests/test_bake_log.py`): a new bread shows "Nothing logged yet" with hydration 72 prefilled;
+    a soup has no bake log and `/bakes` → 400. Four bakes (70 ★3, 72 ★4 + photo, 74 ★5 + photo, 76 ★3) are four
+    calendar entries; the newest marks hydration, bulk and rise as changed; 29 Nov is "Best so far"; levain and oven
+    are one line; the form has the recipe's 72 and the last bulk "4 h 30"; the tip offers "Set recipe to 74 %" and
+    mentions 76 % ★★★. Changing a bake keeps its photo. Keep hides the tip; Set makes the formula 74 % and adds a
+    History version. Another person gets 404 on changing or deleting. Deleting removes the bake and its photo.
 
 ---
 
