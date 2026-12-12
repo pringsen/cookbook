@@ -67,10 +67,30 @@ When a new version is pushed to GitHub, wait until its build is green under the 
 TrueNAS fetch the newest image on every start. (If it doesn't, use **Edit** → **Save** without changes, or run
 `sudo docker pull ghcr.io/pringsen/cookbook:latest` in the shell first.)
 
-To go back to an older build, replace `:latest` in the YAML with the build's `sha-…` tag from the package page.
+A build is only published after all tests pass on GitHub, so a red build never reaches the NAS.
+
+**Going back to an earlier version.** Every release is also published under its version number (the footer
+says which one you run, e.g. "Cookbook 1.17"). If a new version misbehaves, **Edit** the app, change
+`image: ghcr.io/pringsen/cookbook:latest` to the previous version, e.g. `ghcr.io/pringsen/cookbook:v1.16`, and
+**Save**. To pin one exact build, use its `sha-…` tag from the repository's package page instead. Switch back to
+`:latest` once a fix is out. Going back one release is safe: database changes are made so that the previous version
+still runs on the upgraded database.
 
 Your recipes, photos and calendar live in the `data` and `postgres` datasets and are not touched by updates.
-New database tables and columns are created automatically on start.
+Database changes are applied automatically on start (migrations).
+
+## Check the AI features
+
+After adding an Anthropic key (Settings or `ANTHROPIC_API_KEY`), open **Apps** → cookbook → the app
+container's **Shell** and run:
+
+```
+python -m app.ai_check
+```
+
+It tries link import, photo import, kitchen review, twists, "Serve with" ideas, a recipe draft and the 5-day
+meal plan against the real API (about 7 short requests), on a temporary database, so your cookbook is not
+changed. Each line says `ok` or `FAIL` with the reason (wrong key, unknown model, no internet…).
 
 ## Backups
 
