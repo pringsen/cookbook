@@ -17,7 +17,7 @@ def guest_book(request: Request):
     with db_session() as db:
         user = current_user(request, db)
         rows = []
-        logs = db.scalars(select(CookLog).where(CookLog.guests != "").order_by(CookLog.cooked_on, CookLog.id)).all()
+        logs = db.scalars(select(CookLog).where(CookLog.served.any()).order_by(CookLog.cooked_on, CookLog.id)).all()
         for name in guests.known_names(db):
             mine = [l for l in logs if guests.has_name(l.guests, name)]
             rows.append({"name": name, "n": len(mine), "first": mine[0].cooked_on if mine else None,

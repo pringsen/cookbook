@@ -7,3 +7,6 @@ select = ["E9", "F"]
 [lint.isort]
 known-first-party = ["app"]
 split-on-trailing-comma = false
+
+[lint.per-file-ignores]
+"tests/seeds/*" = ["F403", "F405"]   # seeds use `from app.db import *` for brevity
