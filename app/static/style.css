@@ -1674,3 +1674,14 @@ button.chip { cursor: pointer; }
   .ledger tr.best td, .ledger tr.editing td { background: none; }
 }
 .bl-actions label { display: inline-flex; flex-direction: row; align-items: center; gap: .35rem; }
+/* ---------- backup and restore (v1.17) ---------- */
+.backup-nightly { margin: 1.25rem 0 .5rem; max-width: 34rem; }
+.backup-nightly input[type=number] { width: 5rem; }
+ul.backups li { display: block; }
+.backup-actions { display: flex; gap: .4rem; align-items: center; flex-wrap: wrap; margin-top: .4rem; }
+table.restore-compare { border-collapse: collapse; font-family: var(--sans); font-variant-numeric: tabular-nums; min-width: 20rem; }
+table.restore-compare th, table.restore-compare td { padding: .4rem .9rem .4rem 0; text-align: right; border-bottom: 1px solid var(--line); }
+table.restore-compare tbody th { text-align: left; font-weight: 500; font-family: var(--serif); }
+table.restore-compare thead th { font-size: .7rem; text-transform: uppercase; letter-spacing: .09em; color: var(--muted); font-weight: 500; }
+.backup-nightly .row > label { flex: 0 1 12rem; }
+label.restore-confirm { max-width: 20rem; }

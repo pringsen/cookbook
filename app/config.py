@@ -5,6 +5,8 @@ from pathlib import Path
 
 DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
 UPLOAD_DIR = DATA_DIR / "uploads"
+# Backups (app/backup.py). Point it at another dataset to keep backups apart from the data they back up.
+BACKUP_DIR = Path(os.environ.get("BACKUP_DIR", "") or DATA_DIR / "backups")
 
 # Default to a local SQLite file so the app also runs without Postgres (dev / tiny installs).
 DATABASE_URL = os.environ.get("DATABASE_URL") or f"sqlite:///{DATA_DIR / 'cookbook.db'}"

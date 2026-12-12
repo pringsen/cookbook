@@ -2,6 +2,7 @@
 helpers they share (templates, render, sign-in, forms, images) in app/web.py."""
 import logging
 import time
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.responses import RedirectResponse, Response
@@ -9,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import config, google, mcp_server, oauth
+from . import backup, config, google, mcp_server, oauth
 from .db import OwnershipError, init_db
 from .routes import ROUTERS
 from .web import BASE, Redirect, log, render
@@ -27,7 +28,16 @@ for _attempt in range(30):  # the database container may still be starting
 else:
     raise SystemExit("Could not connect to the database. Check DATABASE_URL / POSTGRES_PASSWORD.")
 
-app = FastAPI(title="Cookbook", docs_url=None, redoc_url=None, openapi_url=None)
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    backup.scheduler.start()   # nightly backups (app/backup.py)
+    yield
+    backup.scheduler.stop()
+
+
+app = FastAPI(title="Cookbook", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
 app.add_middleware(
     SessionMiddleware, secret_key=config.secret_key(), session_cookie="cookbook_session",
     max_age=60 * 60 * 24 * 60, same_site="lax", https_only=config.SECURE_COOKIES,

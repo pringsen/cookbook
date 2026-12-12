@@ -6,7 +6,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, Response
 from sqlalchemy import func, select
 
-from .. import bread, config, google, oauth, pantry
+from .. import backup, bread, config, google, oauth, pantry
 from .. import ingredients as ing
 from ..auth import hash_password, verify_password
 from ..db import ApiToken, Cookbook, CookLog, Guest, Recipe, Setting, User, get_setting, set_setting, user_key
@@ -24,6 +24,7 @@ def settings_page(request: Request):
 
 def settings_context(request: Request, db, user: User) -> dict:
     key, model = ai_settings(db)
+    backups = backup.list_backups() if user.is_admin else []
     everyone = db.scalars(select(User).order_by(User.username)).all() if user.is_admin else []
     users = [u for u in everyone if u.status == "active"]
     waiting = sorted((u for u in everyone if u.status == "pending"), key=lambda u: u.created_at or datetime.min)
@@ -38,6 +39,7 @@ def settings_context(request: Request, db, user: User) -> dict:
         "base_url": str(request.base_url).rstrip("/"),
         "mcp_enabled": config.MCP_ENABLED, "mcp_url": oauth.resource_url(request),
         "connections": connections(db, user), "staples": ", ".join(pantry.staples(db)),
+        "backups": backups, "nightly": backup.nightly_settings(db), "backup_dir": str(config.BACKUP_DIR),
         "recipe_counts": dict(db.execute(select(Recipe.owner_id, func.count(Recipe.id)).group_by(Recipe.owner_id)
                                          .execution_options(all_owners=True)).all()) if user.is_admin else {}}
 

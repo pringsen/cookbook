@@ -2,6 +2,7 @@
 like /recipes/new vs /recipes/{rid})."""
 from . import (
     auth,
+    backup,
     bakelog,
     calendar,
     cookbooks,
@@ -21,4 +22,4 @@ from . import (
     shopping,
 )
 
-ROUTERS = [auth.router, home.router, recipes.router, pantry.router, sharing.router, serve_with.router, kitchen_review.router, recipe_history.router, bakelog.router, imports.router, cookbooks.router, calendar.router, guest_book.router, planner.router, planner_ai.router, shopping.router, settings.router, display.router]
+ROUTERS = [auth.router, home.router, recipes.router, pantry.router, sharing.router, serve_with.router, kitchen_review.router, recipe_history.router, bakelog.router, imports.router, cookbooks.router, calendar.router, guest_book.router, planner.router, planner_ai.router, shopping.router, settings.router, backup.router, display.router]
