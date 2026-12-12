@@ -122,6 +122,8 @@
     </section>
   </div>
 
+  {% if bakes %}{% include "_bake_log.html" %}{% endif %}
+
   {% if in_meals %}<p class="muted small inmeals noprint">Part of {% for m in in_meals %}<a href="/recipes/{{ m.id }}">{{ m.title }}</a>{{ ', ' if not loop.last }}{% endfor %}.</p>{% endif %}
   {% include "_twists.html" %}
   {% with base = r %}{% include "_serve_with.html" %}{% endwith %}

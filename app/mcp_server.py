@@ -16,7 +16,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, Response
 from sqlalchemy import func, or_, select
 
-from . import bread, config, guests, kitchen, meals, oauth
+from . import bakelog, bread, config, guests, kitchen, meals, oauth
 from . import ingredients as ing
 from .actions import add_recipe_to_shopping, add_to_shopping, recipe_change
 from .db import (
@@ -418,7 +418,9 @@ def t_history(ctx: Ctx, a):
 
 
 @tool("get_cooking_log", "Cooking log",
-      "What was cooked when and for whom (the cooking calendar), newest first, with notes and ratings.",
+      "What was cooked when and for whom (the cooking calendar), newest first, with notes and ratings. Bakes of "
+      "bread recipes also have a 'bake' object (hydration and levain in %, room/dough temperature in °C, bulk, rise, "
+      "proof, oven).",
       {"start": S("string", "From date (YYYY-MM-DD)"), "end": S("string", "To date (inclusive)"),
        "recipe_id": S("integer"), "guest": S("string", "Only entries whose guests contain this"),
        "limit": S("integer", "Default 100, max 500")})
@@ -435,7 +437,16 @@ def t_log(ctx: Ctx, a):
     rows = ctx.db.scalars(stmt.limit(_int(a, "limit", 100, 1, 500))).all()
     return {"entries": [{"log_id": l.id, "date": l.cooked_on.isoformat(), "recipe_id": l.recipe_id,
                          "title": l.label, "guests": l.guests, "notes": l.notes, "rating": l.rating,
-                         "by": l.user.name if l.user else None} for l in rows]}
+                         "by": l.user.name if l.user else None,
+                         **({"bake": bake_values(l)} if bakelog.has_data(l) else {})} for l in rows]}
+
+
+def bake_values(l: CookLog) -> dict:
+    """A bread bake's log (hydration %, temperatures °C, timings, crumb photo) for get_cooking_log."""
+    d = {k: v for k, v in bakelog.load(l.bake).items() if k in bakelog.KEYS}
+    if l.photo:
+        d["has_crumb_photo"] = True
+    return d
 
 
 @tool("get_meal_plan", "Meal plan",

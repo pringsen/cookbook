@@ -257,6 +257,9 @@ class CookLog(Base):
     user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     # Whose cookbook this belongs to. Every user has their own; see "Per-user data" at the end of this file.
     owner_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
+    # Bake log (v1.18): for a bread, how this bake went, as JSON (see bakelog.FIELDS), and a crumb photo.
+    bake: Mapped[str] = mapped_column(Text, default="")
+    photo: Mapped[str] = mapped_column(String(255), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
     recipe: Mapped[Recipe | None] = relationship(back_populates="logs")
@@ -398,7 +401,8 @@ NEW_COLUMNS = {
         "image_edit": "TEXT NOT NULL DEFAULT ''",
     },
     "cookbooks": {"owner_id": OWNER_DDL},
-    "cook_logs": {"owner_id": OWNER_DDL},
+    "cook_logs": {"owner_id": OWNER_DDL, "bake": "TEXT NOT NULL DEFAULT ''",
+                  "photo": "VARCHAR(255) NOT NULL DEFAULT ''"},
     "meal_plan": {"owner_id": OWNER_DDL, "guests": "VARCHAR(500) NOT NULL DEFAULT ''",
                   "leftovers": "BOOLEAN NOT NULL DEFAULT FALSE"},
     "shopping_items": {"owner_id": OWNER_DDL},
