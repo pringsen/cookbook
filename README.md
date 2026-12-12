@@ -309,6 +309,9 @@ file; write `upgrade()` by hand). Because `create_all()` runs first, a migration
 `create_table` when it already exists (`sa.inspect(op.get_bind()).has_table(...)`); data copies must be idempotent.
 Keep old columns that an older image still reads for at least one release, so rolling back the image works.
 Revisions: `0001` baseline · `0002` served_guests (copies the comma text from cook_logs/meal_plan).
+`db.backfill_served_guests(conn)` runs after the migrations at every start (and should run after a restore): it
+makes the rows for entries that only have the comma text (a pre-v1.17 backup, or entries an older image added
+after a rollback). Who was at the table on an existing entry, changed while an older image ran, is not picked up.
 
 ---
 

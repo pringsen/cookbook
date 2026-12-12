@@ -493,6 +493,24 @@ def init_db() -> None:
         if not insp.has_table("alembic_version"):
             command.stamp(cfg, "0001")
         command.upgrade(cfg, "head")
+        backfill_served_guests(conn)
+
+
+def backfill_served_guests(conn) -> int:
+    """Make served_guests rows for entries that only have the old comma text (a database restored from a backup
+    made before v1.17, or rows written by an older image after a rollback). Idempotent; returns rows added."""
+    from sqlalchemy import insert, text
+    added = 0
+    for table, fk in (("cook_logs", "cook_log_id"), ("meal_plan", "meal_plan_id")):
+        rows = conn.execute(text(
+            f"SELECT id, guests FROM {table} WHERE guests <> '' AND id NOT IN "
+            f"(SELECT {fk} FROM served_guests WHERE {fk} IS NOT NULL)")).all()
+        values = [{fk: rid, "position": i, "name": n, "name_key": n.lower()}
+                  for rid, names in rows for i, n in enumerate(split_guest_names(names))]
+        if values:
+            conn.execute(insert(ServedGuest.__table__), values)
+            added += len(values)
+    return added
 
 
 def migrate_to_multi_user(conn) -> None:
