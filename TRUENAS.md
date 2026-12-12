@@ -74,8 +74,16 @@ New database tables and columns are created automatically on start.
 
 ## Backups
 
-- Add a **Periodic Snapshot Task** (Data Protection) for `tank/apps/cookbook` with "Recursive" ticked. For a fully consistent database snapshot, stop the app first or keep a daily JSON export.
-- In the app, **Settings → Backup → Download export** saves all recipes, cookbooks and the cooking calendar as JSON.
+- The app backs itself up **every night at 03:00** into `tank/apps/cookbook/data/backups` and keeps the last 14.
+  Each backup is one .zip with everything: all recipes with their history, photos, cookbooks, calendar, meal plan,
+  shopping list, guests, people and settings. Change the time and how many to keep in **Settings → Backup and restore**.
+- **Back up now** makes one by hand, e.g. before an update. **Download** a backup now and then and keep it off the NAS.
+- **Restore…** replaces everything with a backup, after showing what's in it and asking you to type RESTORE. The
+  state from just before is kept as a "Before a restore" backup, so a restore can be undone. You can also upload a
+  backup file, e.g. to move the cookbook to a new NAS: install the app there, create an account, then restore.
+- To keep backups on another dataset, mount it into the app and set `BACKUP_DIR` to that path.
+- A **Periodic Snapshot Task** (Data Protection) for `tank/apps/cookbook` with "Recursive" ticked is still a good
+  extra layer.
 
 ## Access from outside your home
 

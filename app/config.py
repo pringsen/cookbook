@@ -5,6 +5,8 @@ from pathlib import Path
 
 DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
 UPLOAD_DIR = DATA_DIR / "uploads"
+# Backups (app/backup.py). Point it at another dataset to keep backups apart from the data they back up.
+BACKUP_DIR = Path(os.environ.get("BACKUP_DIR", "") or DATA_DIR / "backups")
 
 # Default to a local SQLite file so the app also runs without Postgres (dev / tiny installs).
 DATABASE_URL = os.environ.get("DATABASE_URL") or f"sqlite:///{DATA_DIR / 'cookbook.db'}"
@@ -21,7 +23,7 @@ TIMEZONE = os.environ.get("TZ", "UTC")
 
 # Which build this is, shown at the bottom of every page. Baked into the image by the GitHub Actions build
 # (Dockerfile build args); a local `docker build` without them shows "local build".
-APP_VERSION = "1.16"
+APP_VERSION = "1.17"
 BUILD_NUMBER = os.environ.get("BUILD_NUMBER", "").strip()
 BUILD_SHA = os.environ.get("BUILD_SHA", "").strip()[:7]
 BUILD_DATE = os.environ.get("BUILD_DATE", "").strip()   # ISO 8601, UTC
