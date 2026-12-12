@@ -1,17 +1,50 @@
-# Builds the image on every push to main and publishes it as ghcr.io/<owner>/<repo>:latest (plus a sha-<commit>
-# tag, and v* tags), so TrueNAS pulls it instead of building locally.
-name: Publish Docker image
+# Tests every push and pull request. On main (and v* tags) it then builds the image and publishes it as
+# ghcr.io/<owner>/<repo>:latest, plus :v<APP_VERSION> (the newest build of that release, e.g. :v1.17) and
+# :sha-<commit>, so TrueNAS can pin a known-good version and roll back. Nothing is published if a test fails.
+name: Test and publish Docker image
 on:
   push:
     branches: [main]
     tags: ["v*"]
+  pull_request:
   workflow_dispatch:
 permissions:
   contents: read
-  packages: write
 jobs:
-  build:
+  test:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: cookbook
+          POSTGRES_PASSWORD: cookbook
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U cookbook" --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -r requirements.txt ruff
+      - name: Lint (pyflakes + import order, see ruff.toml)
+        run: ruff check app tests
+      - name: Tests on SQLite
+        run: python tests/run.py
+      - name: Tests on PostgreSQL
+        run: python tests/run.py
+        env:
+          TEST_POSTGRES_URL: postgresql+psycopg://cookbook:cookbook@localhost:5432/postgres
+
+  build:
+    needs: test
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
@@ -20,16 +53,21 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - id: info
+        run: |
+          echo "date=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+          echo "version=$(sed -n 's/^APP_VERSION = "\(.*\)"/\1/p' app/config.py)" >> "$GITHUB_OUTPUT"
+      - name: A v* tag must match APP_VERSION
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: test "${GITHUB_REF_NAME}" = "v${{ steps.info.outputs.version }}"
       - id: meta
         uses: docker/metadata-action@v5
         with:
           images: ghcr.io/${{ github.repository }}
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
-            type=ref,event=tag
+            type=raw,value=v${{ steps.info.outputs.version }}
             type=sha,format=short
-      - id: when
-        run: echo "date=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
       - uses: docker/build-push-action@v6
         with:
           context: .
@@ -41,6 +79,6 @@ jobs:
           build-args: |
             BUILD_NUMBER=${{ github.run_number }}
             BUILD_SHA=${{ github.sha }}
-            BUILD_DATE=${{ steps.when.outputs.date }}
+            BUILD_DATE=${{ steps.info.outputs.date }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
