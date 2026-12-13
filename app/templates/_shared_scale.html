@@ -1,0 +1,7 @@
+{# − Serves 4 + on a public recipe card: plain links, so it also works on e-paper and without JavaScript. #}
+{% set n = servings %}
+<span class="scale">
+  {% if n > 1 %}<a href="?servings={{ n - 1 }}" aria-label="Fewer" rel="nofollow">−</a>{% else %}<span class="off">−</span>{% endif %}
+  <b>{% if res %}Makes {{ n }} {{ res.piece_name }}{% else %}Serves {{ n }}{% endif %}</b>
+  {% if n < 200 %}<a href="?servings={{ n + 1 }}" aria-label="More" rel="nofollow">+</a>{% endif %}
+</span>

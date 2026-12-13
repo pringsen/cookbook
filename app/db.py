@@ -129,7 +129,7 @@ class Recipe(Base):
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     # Whose cookbook this belongs to. Every user has their own; see "Per-user data" at the end of this file.
     owner_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
-    # Share link: anyone signed in who has /s/<share_token> can read the recipe and save a copy. None = not shared.
+    # Share link /s/<share_token>; None = not shared. Who can open it (accounts only or anyone) is in .share.
     share_token: Mapped[str | None] = mapped_column(String(40), nullable=True, unique=True)
     # A copy saved from someone's share link: whose it was (name, kept if they leave) and the original's id.
     shared_by: Mapped[str] = mapped_column(String(120), default="", server_default="")
@@ -151,6 +151,7 @@ class Recipe(Base):
         remote_side="Recipe.id", foreign_keys=[variation_of_id], back_populates="variations")
     variations: Mapped[list["Recipe"]] = relationship(
         foreign_keys=[variation_of_id], back_populates="variation_of", order_by="Recipe.title")
+    share: Mapped["RecipeShare | None"] = relationship(cascade="all, delete-orphan", uselist=False)
 
     @property
     def tag_list(self) -> list[str]:
@@ -165,6 +166,24 @@ class Recipe(Base):
     @property
     def steps(self) -> list[str]:
         return [s.strip() for s in self.instructions.splitlines() if s.strip()]
+
+
+class RecipeShare(Base):
+    """How a recipe's share link (Recipe.share_token) works, v1.19. No row = the v1.11 behaviour: people with an
+    account here can open it. public = anyone with the link, no sign-in. The row goes when sharing stops."""
+    __tablename__ = "recipe_shares"
+    recipe_id: Mapped[int] = mapped_column(ForeignKey("recipes.id", ondelete="CASCADE"), primary_key=True)
+    public: Mapped[bool] = mapped_column(Boolean, default=False)
+    show_photo: Mapped[bool] = mapped_column(Boolean, default=True)
+    show_notes: Mapped[bool] = mapped_column(Boolean, default=False)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    views: Mapped[int] = mapped_column(Integer, default=0)
+    last_view_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
+
+    @property
+    def expired(self) -> bool:
+        return self.expires_at is not None and self.expires_at <= datetime.now()
 
 
 ROLES = ["Main", "Side", "Starter", "Sauce", "Salad", "Bread", "Dessert", "Drink"]
@@ -573,7 +592,7 @@ PER_USER_SETTINGS = ("pantry_staples", "kiosk_token")
 RECIPE_REFS = {
     Recipe: ("variation_of_id",), CookLog: ("recipe_id",), MealPlan: ("recipe_id",),
     MealPart: ("meal_id", "recipe_id"), Pairing: ("recipe_id", "side_id"), RecipeReview: ("recipe_id",),
-    Twist: ("recipe_id", "variation_id"), RecipeVersion: ("recipe_id",),
+    Twist: ("recipe_id", "variation_id"), RecipeVersion: ("recipe_id",), RecipeShare: ("recipe_id",),
 }
 
 

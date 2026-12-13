@@ -54,7 +54,7 @@ from desktop and phone browsers on the home network.
 | E-paper mode | Per-device mode for e-ink readers and displays (Kindle, Kobo, PocketBook, Boox, reMarkable): pure black on white, no colours, shadows, photos in lists, animations or hover effects; thick borders; large serif/sans type. Cook mode shows the **whole recipe on one screen** (ingredients, levain build, method, notes) as one text flow in columns: the bigger the display, the more columns and the larger the type (Kindle portrait: 1 column, 10" panel: 2–3, 13" landscape: 3–4). "One step at a time" switches to the paged mode (plain links, works without JavaScript). On screens ≥ 1100 px wide the recipe page's method also flows into columns. |
 | Kitchen display | Read-only `/kitchen` page for a wall tablet or e-paper screen: today's and the next days' meals, the shopping list, recently cooked dishes and, where the screen has room, today's recipe in full ("Cooking today"). On e-paper it shows as many days as fit (3 / 5 / 7 by screen size); auto-refresh every 15 min. Opened with a secret display link (no login) that an admin creates or revokes in Settings. |
 | Claude connector (MCP) | A remote MCP server at `/mcp` (streamable HTTP) so the household can use the cookbook from Claude (claude.ai web, desktop and phone apps, Claude Code) as a custom connector. Sign-in is OAuth 2.1 against the cookbook's own accounts: Claude registers itself, the person signs in and presses **Allow** (with an "Allow changes" switch for read-only access). Fallback: personal access tokens from Settings (`Authorization: Bearer cbk_…` or `?token=cbk_…`). 24 tools: overview, search, full recipes (scaled), history, cooking log, meal plan, shopping list, guest book (read / update profiles); create / update recipes and meals, precise line edits, restore versions, cookbooks, log cooked, plan / move / remove meals, shopping list add / from recipe / from plan / tick / remove. Recipe changes go through the same path as the edit form, so the earlier version is kept in History (source *Claude connector*, by the signed-in person). Recipes can't be deleted through it. Settings › Claude connector shows the URL, connected apps and tokens (disconnect any). |
-| Sharing a recipe | "Share" on a recipe or meal makes a link (`/s/<token>`). Anyone with an account who opens it (after signing in) sees the recipe read-only with "<name> shared this recipe with you" and **Save to my cookbook**, which puts an independent copy in their own cookbook (a meal brings copies of its dishes; the photo is copied). The copy shows "From <name>'s cookbook". The owner can stop sharing; the link then 404s and saved copies stay. |
+| Sharing a recipe | "Share" on a recipe or meal makes a link (`/s/<token>`). Anyone with an account who opens it (after signing in) sees the recipe read-only with "<name> shared this recipe with you" and **Save to my cookbook**, which puts an independent copy in their own cookbook (a meal brings copies of its dishes; the photo is copied). The copy shows "From <name>'s cookbook". The owner can stop sharing; the link then 404s and saved copies stay. Since v1.19 the owner can also pick **Anyone with the link**: then it opens without an account as a printable recipe card (servings − / +, tick off ingredients), with options for the photo, the notes and how long the link works. |
 | Settings | Anthropic API key and model (admin only; env vars override), people, password, JSON export. |
 | Backup and restore | Admin: one .zip with every table and every photo; "Back up now", nightly backups (time and how many to keep), download, delete, restore from a kept backup or an uploaded file, with a safety backup first (6.11). Everyone: `/export.json` of their own recipes. |
 
@@ -277,6 +277,11 @@ Relationship `recipes` ordered by title.
 `guests` is still written as `guests_text` so an older image shows the same people) · `notes` text · `rating` int null · `user_id` FK users
 SET NULL · `bake` text default "" (v1.18, JSON, see 6.7a) · `photo` str(255) default "" (v1.18, crumb photo file in
 uploads) · `created_at`. Property `label` = recipe title or title or "Untitled".
+
+**recipe_shares** (v1.19, how a share link works; no row = accounts only, as in v1.11): `recipe_id` PK FK recipes
+CASCADE · `public` bool (anyone with the link, no sign-in) · `show_photo` bool default true · `show_notes` bool default
+false · `expires_at` datetime null · `views` int · `last_view_at` datetime null · `created_at` (when the link was made
+or turned public; views count from there). Made by `create_all`, so no column migration. Property `expired`.
 
 **meal_plan**: `id` · `day` date indexed · `meal` str(20) one of `breakfast|lunch|dinner|snack` (default dinner) ·
 `recipe_id` FK recipes ON DELETE CASCADE, nullable · `note` str(300) · `servings` int null · `guests` (v1.13,
@@ -791,6 +796,17 @@ scopes and any refresh token on the user. A future shopping-list sync with Googl
   chapter; bread: the dough table) and Save (or "open your copy" / "Save another copy" if they have one, found by
   `shared_from_id`). `copy_recipe` copies content fields, tags, source URL, kind, bread spec, serve time and the photo
   (new file); not rating, favourite, cookbooks, history, pairings, reviews or twists. Meals copy their dishes too.
+- **Public links (v1.19)**: the Share panel asks "Who can open the link": *People with an account here* (above) or
+  *Anyone with the link*, plus Show the photo, Show my notes (off by default) and Link works until I stop it / 7 /
+  30 days (an expired link 404s for everyone; re-saving with "until I stop it" revives it). A public link renders
+  `shared_card.html` for everyone (no app menus, `hide_nav`): a recipe card with `?servings=N` − / + links (bread:
+  pieces; meals: all dishes), tap-to-tick ingredients (JS only, nothing saved), Print card, and Save to my cookbook
+  (signed in: the save form; otherwise a link to `/login?next=/s/<token>`). Copies saved from a public link leave the
+  notes out when the owner hides them. Responses carry `X-Robots-Tag: noindex, nofollow`, `Referrer-Policy:
+  no-referrer`, `Cache-Control: private, no-store`, and Open Graph tags (title, description, photo if shown) for chat
+  previews. Visits by anyone but the owner count as views (not − / + taps); the panel shows "Opened N times since …".
+  Stop sharing clears the token and the `recipe_shares` row. Visitors only reach it if the app is reachable from the
+  internet (`PUBLIC_URL`, see TRUENAS.md); the link uses `PUBLIC_URL` when set.
 
 ### 6.11 Backup and restore (`app/backup.py`, `app/routes/backup.py`, v1.17)
 
@@ -952,8 +968,8 @@ session. Errors render `error.html` with code and friendly text.
 | GET `/recipes/{id}/cook?step=N&servings=S` (bread also `&piece_weight=G` or `&total=G`) | cook mode (step 0 = ingredients, 1..n = steps; out-of-range steps are clamped) |
 | GET `/kitchen?token=T&display=tablet|epaper&refresh=900&days=3` | kitchen display; allowed when signed in or with a valid token; invalid token → 403; no token and not signed in → login |
 | POST `/settings/kiosk` | create a new display link token for yourself (`action=revoke` turns it off); the link shows its owner's meals and list |
-| POST `/recipes/{id}/share` (`action=stop`) | create the share link (keeps an existing one) / stop sharing |
-| GET `/s/{token}`, POST `/s/{token}/save` | shared recipe (sign-in needed) / save a copy in your own cookbook (6.10) |
+| POST `/recipes/{id}/share` (`action=create|settings|stop`, `who=accounts|anyone`, `show_photo`, `show_notes`, `expires=|7|30|keep`) | create the share link (keeps an existing one) / change who can open it and its options / stop sharing |
+| GET `/s/{token}?servings=N`, POST `/s/{token}/save` | shared recipe (accounts-only links need sign-in; public links open for anyone as a recipe card) / save a copy in your own cookbook (6.10) |
 | `/static/*`, `/media/*` | static files and uploaded images (`DATA_DIR/uploads`) |
 
 Uploaded/imported images: EXIF-rotated, RGB, max 1600 px, saved as `<uuid4hex>.jpg` (JPEG q85). Never accept
@@ -1183,7 +1199,9 @@ redeploy. Migrations never drop what the previous release reads, so going back o
 - The kitchen display link contains a random token and works without login (read-only: meals, shopping list,
   recent calendar entries) of the person who made it. Each person creates, rotates or turns off their own.
 - Per-person cookbooks are enforced for every ORM query and write of a bound session (6.10), including the Claude
-  connector. Share tokens are 22 random URL-safe characters and only work for signed-in people.
+  connector. Share tokens are 22 random URL-safe characters and only work for signed-in people, unless the
+  owner made that one link public (v1.19): then anyone with it can read that recipe (or meal and its dishes) and
+  nothing else; it is marked noindex, can expire, and stops at once when sharing stops.
 - CSRF token on every POST; SameSite=Lax session cookie; scrypt password hashes; secret key kept in the data folder.
 - The Anthropic key is stored in the database (Settings) or in the compose env; only admins can change it and
   the UI only shows its first 7 and last 4 characters.
@@ -1349,12 +1367,20 @@ against the real API with the configured key and model, on a throwaway SQLite da
     are one line; the form has the recipe's 72 and the last bulk "4 h 30"; the tip offers "Set recipe to 74 %" and
     mentions 76 % ★★★. Changing a bake keeps its photo. Keep hides the tip; Set makes the formula 74 % and adds a
     History version. Another person gets 404 on changing or deleting. Deleting removes the bake and its photo.
+35. Public share links (v1.19, `tests/test_public_share.py`): an accounts-only link sends a visitor to sign in;
+    switching to Anyone keeps the same link and opens it without an account (noindex header, og:image, no notes,
+    no app menu, Save links to sign in); `?servings=6` shows 600 g / 375 g. A visitor's open counts (− / + don't, the
+    owner's don't) and the panel says "Opened 1 time". Notes on / photo off show up. A signed-in friend saves a copy
+    without the hidden notes; they get 404 changing the share. 7 days sets an expiry, "keep" keeps it, an expired
+    link 404s, "until I stop it" revives it. Stop removes token and row. Bread (Makes 3) and meals work publicly;
+    deleting a recipe removes its share row. Passes on SQLite and Postgres 16.
 
 ---
 
 ## 14. Known limitations / ideas for later
 
 - English UI only (German translation is easy to add: all text is in the templates).
+- Only additive migrations (new columns via `NEW_COLUMNS`); add Alembic before changing existing columns.
 - No drag-and-drop in the planner, no nutrition data, no offline mode / PWA.
 - E-paper mode targets e-readers with a web browser. Displays that only show images (e.g. TRMNL, Inkplate)
   would need a server-rendered PNG of `/kitchen`, which is not included.

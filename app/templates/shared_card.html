@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}{{ r.title }}{% endblock %}
+{% block head %}
+  <meta name="robots" content="noindex, nofollow">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="{{ r.title }}">
+  <meta property="og:description" content="{{ (r.description or ('A recipe from ' ~ owner ~ '’s cookbook'))[:200] }}">
+  <meta property="og:url" content="{{ page_url }}">
+  {% if show_photo %}<meta property="og:image" content="{{ base_url }}/media/{{ r.image }}">{% endif %}
+  <meta property="og:site_name" content="{{ owner }}’s cookbook">
+{% endblock %}
+{% block mainclass %}page cardpage{% endblock %}
+{% block content %}
+<div class="cardtop noprint">
+  <img src="/static/icon.svg" alt="" width="22" height="22">
+  {% if mine %}
+  <span><b>This is how visitors see your recipe.</b> <a href="/recipes/{{ r.id }}#share">Back to your recipe</a></span>
+  {% else %}
+  <span>A recipe from <b>{{ owner }}</b></span>
+  {% endif %}
+  <span class="sp"></span>
+  <button class="btn small" type="button" data-print>Print card</button>
+  {% if not mine %}
+    {% if user %}
+    {% if copies %}<a class="btn small" href="/recipes/{{ copies[-1].id }}">Open your copy</a>{% endif %}
+    <form method="post" action="/s/{{ token }}/save" class="inline">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="btn small primary">{{ 'Save another copy' if copies else 'Save to my cookbook' }}</button>
+    </form>
+    {% else %}
+    <a class="btn small primary" href="{{ login_url }}" rel="nofollow" title="Sign in, or ask for an account, to keep your own copy">Save to my cookbook</a>
+    {% endif %}
+  {% endif %}
+</div>
+<article class="recipe shared card">
+  {% include "_shared_body.html" %}
+  <footer class="cardfoot">
+    <span class="noprint">Tap an ingredient to tick it off.{% if servings %} Amounts change with the servings.{% endif %}</span>
+    <span>From {{ owner }}’s cookbook{% if share.expires_at %} · link works until {{ share.expires_at.strftime('%-d %b %Y') }}{% endif %}</span>
+  </footer>
+</article>
+{% endblock %}
